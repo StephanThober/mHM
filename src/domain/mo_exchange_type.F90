@@ -11,6 +11,7 @@
 #include "logging.h"
 module mo_exchange_type
   use mo_logging
+  use mo_domain_partition, only: partition_t
   use mo_grid, only: grid_t
   use mo_river, only: river_t
   use mo_points, only: points_t
@@ -249,6 +250,7 @@ module mo_exchange_type
   !> \brief   Class for dynamically exchanging variables in mHM.
   !> \authors Sebastian Mueller, Pallav Shrestha
   type, public :: exchange_t
+    type(partition_t) :: partition !< domain-owned decomposition and MPI communicator
     integer(i4) :: step_count               !< current time step
     type(datetime) :: time                  !< upper bound of the current time step
     type(datetime) :: time_step_start       !< lower bound of the current time step
@@ -994,6 +996,7 @@ contains
   subroutine exchange_destroy(self)
     class(exchange_t), intent(inout), target :: self
 
+    call self%partition%destroy()
     call self%lake_ids%destroy()
     call self%lake_spill_reference_level%destroy()
     call self%lake_spill_reference_surface_area%destroy()

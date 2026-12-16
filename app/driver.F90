@@ -10,6 +10,9 @@
 !! mHM is released under the LGPLv3+ license \license_note
 #include "logging.h"
 program driver
+#ifdef MHM_WITH_MPI
+  use mpi_f08, only: MPI_Init_thread, MPI_THREAD_FUNNELED, MPI_Finalize, MPI_COMM_WORLD, MPI_Comm_size, MPI_Abort
+#endif
   use mo_logging
   use mo_cli, only: cli_parser
   use mo_message, only: use_log
@@ -22,11 +25,28 @@ program driver
 
   type(cli_parser) :: parser
   integer :: unit
+  logical :: legacy_log_file
+#ifdef MHM_WITH_MPI
+  integer :: provided, ierr, workers, arg
+  character(256) :: option
+  call MPI_Init_thread(MPI_THREAD_FUNNELED, provided, ierr)
+  if (provided < MPI_THREAD_FUNNELED) call MPI_Abort(MPI_COMM_WORLD, 1, ierr)
+  call MPI_Comm_size(MPI_COMM_WORLD,workers,ierr)
+  ! The CLI can truncate a log during parsing. Reject shared file redirection first.
+  if (workers > 1) then
+    do arg=1,command_argument_count()
+      call get_command_argument(arg,option)
+      if (index(option,"--log-file")==1) error stop "Use MPI launcher log redirection per rank"
+    end do
+  end if
+#endif
 
   parser = cli_parser(prog="mhm", description="The mesoscale hydrological model - mHM v6", &
     add_logger_options=.true., add_version_option=.true., version=version)
 
-  call parser%add_option(name='log-file', has_value=.true., required=.false., &
+  ! FORCES 0.12 registers --log-file with the standard logging options.
+  legacy_log_file = .not.parser%has_option('log-file')
+  if (legacy_log_file) call parser%add_option(name='log-file', has_value=.true., required=.false., &
     value_name="path", help='Write to log file.')
 
   call parser%add_option(name="nml", s_name="n", has_value=.true., &
@@ -42,7 +62,7 @@ program driver
   call parser%parse()
 
   use_log = .true. ! Enable message logging after parsing so help/version output stays clean.
-  if (parser%option_was_read('log-file')) then
+  if (legacy_log_file .and. parser%option_was_read('log-file')) then
     ! Allow long list-directed log records, including metadata prefixes.
     open(newunit=unit, file=parser%option_value('log-file'), status='replace', action='write', recl=65536_i4)
     log_unit = unit
@@ -52,4 +72,7 @@ program driver
 
   call run_forward(main_file=parser%option_value("nml"), para_file=parser%option_value("parameters"), &
     out_file=parser%option_value("output"), cwd=parser%option_value("cwd"))
+#ifdef MHM_WITH_MPI
+  call MPI_Finalize(ierr)
+#endif
 end program driver

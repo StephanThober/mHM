@@ -135,3 +135,61 @@ Select layer 1 with `SWC.isel(z=0)` in xarray, for example. CDL dimension order 
 `aET`, `SM_Lall`, and other ordinary fields keep their horizontal dimensions.
 Output switches, time bounds, precision, compression, state averaging, flux sums,
 and pervious-area factors are unchanged.
+
+## MPI land simulation with Zarr
+
+Use the matching FORCES checkout with `mo_zarr`. CMake does not select
+that checkout automatically on the default mHM dependency pin. Use a
+Fortran 2018 compiler, NetCDF-C, OpenMPI with `mpi_f08` and CMake.
+
+```sh
+export MHM_BUILD_FORCES_PATH=/absolute/path/to/FORCES
+cmake -S . -B build-wild -DMHM_BUILD_DRIVER=ON -DMHM_WITH_MPI=ON \
+  -DMHM_WITH_OpenMP=ON -DMHM_WITH_ZARR=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build-wild --parallel 4
+```
+
+The scripts under `examples/mpi_zarr` need NumPy, SciPy, xarray, netCDF4,
+Zarr 3, Shapely 2.1 or later, pyproj, fsspec, aiohttp and requests. Configure
+the ECMWF CDS key locally in `~/.cdsapirc` or `CDSAPI_KEY`. The fetcher
+uses the ECMWF ARCO catalogue and two fixed ECMWF stores. Only the August
+1984 time selection is materialized. Physical remote chunks can span a
+longer period. The source subset is kept separately for repeatable offline
+preparation. Choose new paths for every generated case and output store.
+
+```sh
+python examples/mpi_zarr/fetch_august.py ../august.nc
+python examples/mpi_zarr/prepare.py ../august.nc ../moselle
+OMP_NUM_THREADS=1 build-wild/app/mhm ../moselle/nc
+OMP_NUM_THREADS=1 mpiexec -n 4 build-wild/app/mhm ../moselle/zarr
+python examples/mpi_zarr/validate.py ../moselle/nc/output/mhm_output.nc \
+  ../moselle/zarr/output/mhm_output.zarr
+python examples/mpi_zarr/benchmark.py build-wild/app/mhm ../moselle ../measurements
+python examples/mpi_zarr/benchmark.py build-wild/app/mhm ../moselle ../hourly \
+  --cases CF --frequency 1
+```
+
+The generated namelists disable routing, lakes and restart I/O. They set
+`hydro=500`, `time_step=1`, `chunking=-1`, `pet=1` and route precipitation
+and daily temperature statistics to their respective files. The interval
+from 1 August 00 UTC to 31 August 23 UTC has 743 hourly steps. The first
+precipitation interval ends at 01 UTC. All 744 temperature samples enter
+the daily statistics. The default `output_frequency=0` covers the whole
+period in one record. For hourly results use `output_frequency=1` in both
+output namelists. Daily output would omit the last 23 hours under the
+existing complete-period rule.
+
+For a 24 km hydrological grid, pass `--hydro 24000` to `prepare.py`.
+This retains 500 m inputs and selects 48 by 48 input tiles. Each tile covers
+one hydrological cell. The default 500 m case keeps 32 by 32 tiles.
+
+The supported MPI case has one domain with matching L0 and L2 grids
+and masks. A coarser L1 grid must be derived from L0, with whole L1 cells
+in every input tile and no external runoff or separate hydro mask.
+Use projected square cells, NetCDF static fields, Zarr forcing and
+Zarr model output. Use a shared filesystem that supports directory stores.
+The input store needs an integer `tile_cells(tile_y,tile_x)` array holding
+the number of active cells per spatial chunk. Do not configure flow
+direction, shared log files, distributed restarts or routing for this case.
+The number of ranks must fit the nonempty tiles. Serial NetCDF builds keep
+the existing default options.

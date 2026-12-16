@@ -8,6 +8,8 @@ debug/
 openmp_release/
 openmp_debug/
 src/tests/*.F90
+!src/tests/test_domain_partition.f90
+!src/tests/test_mpi_slope.f90
 
 # ignore Doxygen specific files
 html

@@ -2180,9 +2180,6 @@ contains
   subroutine mpr_init_slope_emp(self)
     class(mpr_t), intent(inout), target :: self
     integer(i4), allocatable :: slope_sorted_index(:)
-    integer(i4) :: i
-    integer(i4) :: i_sort
-    integer(i4) :: i_sortpost
     integer(i4) :: n_cells
 
     n_cells = size(self%exchange%slope%data)
@@ -2194,17 +2191,7 @@ contains
     allocate(self%preproc%slope_emp(n_cells), slope_sorted_index(n_cells))
 
     slope_sorted_index = sort_index(self%exchange%slope%data)
-    self%preproc%slope_emp(slope_sorted_index(n_cells)) = real(n_cells, dp) / real(n_cells + 1_i4, dp)
-
-    do i = n_cells - 1_i4, 1_i4, -1_i4
-      i_sort = slope_sorted_index(i)
-      i_sortpost = slope_sorted_index(i + 1_i4)
-      if (eq(self%exchange%slope%data(i_sort), self%exchange%slope%data(i_sortpost))) then
-        self%preproc%slope_emp(i_sort) = self%preproc%slope_emp(i_sortpost)
-      else
-        self%preproc%slope_emp(i_sort) = real(i, dp) / real(n_cells + 1_i4, dp)
-      end if
-    end do
+    call self%exchange%partition%empirical_ranks(self%exchange%slope%data, slope_sorted_index, self%preproc%slope_emp)
 
     call self%exchange%slope_emp%prepare_data("MPR", no_time)
     self%exchange%slope_emp%data => self%preproc%slope_emp
@@ -2335,6 +2322,9 @@ contains
       path=self%land_cover%path, &
       vars=vars, &
       grid=self%exchange%level0_land, &
+#ifdef MHM_WITH_ZARR
+      start=self%exchange%partition%first, cnt=self%exchange%partition%count, &
+#endif
       timestamp=start_timestamp)
 
     land_cover_meta = self%land_cover%ds%meta(trim(self%land_cover%var_name))
@@ -2390,6 +2380,9 @@ contains
       path=self%land_cover%path, &
       vars=vars, &
       grid=self%exchange%level0_land, &
+#ifdef MHM_WITH_ZARR
+      start=self%exchange%partition%first, cnt=self%exchange%partition%count, &
+#endif
       timestamp=start_timestamp)
     if (.not.self%land_cover%temporal) then
       allocate(self%land_cover%l0_cache(self%exchange%level0_land%nCells, 1))
@@ -2600,6 +2593,9 @@ contains
       path=self%lai%path, &
       vars=[var(name=trim(self%lai%var_name), kind="dp", static=.false.)], &
       grid=self%exchange%level0_land, &
+#ifdef MHM_WITH_ZARR
+      start=self%exchange%partition%first, cnt=self%exchange%partition%count, &
+#endif
       timestamp=start_timestamp)
     if (lai_ds%static) then
       log_fatal(*) "MPR: gridded LAI dataset is static, but a dated LAI mode was configured."
