@@ -50,6 +50,8 @@ option(MHM_BUILD_LIB_PIC "Build mhm_lib with position independent code." OFF)
 option(MHM_BUILD_TESTING "Build mHM pfUnit tests." OFF)
 cmake_dependent_option(MHM_WITH_COVERAGE "Build with GNU coverage support." OFF
   "MHM_BUILD_TESTING" OFF)
+option(MHM_WITH_MPI "Enable MPI domain decomposition." OFF)
+option(MHM_WITH_ZARR "Use the FORCES Zarr v3 backend." OFF)
 option(MHM_WITH_OpenMP "Build the module with OpenMP support." ${MHM_WITH_OpenMP_DEFAULT})
 option(MHM_ENABLE_NATIVE "Enable host-native tuning for Release builds." OFF)
 option(MHM_WITH_GPROF "Build with GNU gprof instrumentation." OFF)

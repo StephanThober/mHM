@@ -459,3 +459,147 @@ the same report format through the Coveralls GitHub Action. It uses the built-in
 GitHub token, so no additional Coveralls repository secret is needed. GitHub
 retains coverage artifacts for 14 days. GitLab uses the instance's default artifact
 expiry and the project's setting for retaining the latest successful artifacts.
+
+## Domain decomposition and measurement
+
+`exchange_t` owns `partition_t` for the domain lifetime. The driver
+requests `MPI_THREAD_FUNNELED`. During configuration each rank walks a
+deterministic bisection of the tile histogram. Cuts minimize the difference
+between the fraction of work and the fraction of ranks assigned to each
+child. One tile adds one unit of work to its active cell count. The window
+is one-based in file order. Input, land cover and gridded LAI use this same
+selection. The existing grid and scaler own the local cell mappings. A
+scalar reduction checks coverage. The domain releases the communicator
+before the driver finalizes MPI.
+
+MPR's empirical slope distribution is a global dependency. Sorting each
+rectangle separately changes slow interflow, baseflow and total runoff.
+`empirical_ranks` sorts local samples, exchanges ranges via `MPI_Alltoallv`,
+counts preceding elements with `MPI_Exscan`, propagates ties from larger to
+smaller values and returns the probabilities in local packed order. No
+process needs to assemble a global image. The exact algorithm may still
+have skewed communication buffers for extremely concentrated slope values.
+
+The output dataset predeclares the record count from the configured
+cadence. Each rank buffers only its own part of the current time chunk.
+FORCES validates complete, nonoverlapping output rectangles and writes
+the final partial chunk when the declared record count is reached.
+
+Set `MHM_IO_TIMING=1` to emit one `MHM_TIMING` line per rank with rank,
+input-update seconds, output-write and close seconds, initialization
+seconds and model seconds. Model time starts during domain configuration
+and ends after finalization. Launcher wall time is reported separately.
+`benchmark.py` sums the per-phase rank maxima and divides logical field
+bytes by those seconds. It excludes static initialization, coordinates and
+metadata from the byte count. Writes include close synchronization.
+Results include warm-cache effects. Only the final repetition's model
+outputs and the individual logs are retained. The standalone validation
+compares coordinate and data values, masks, data types, dimension order,
+reference attributes and bit patterns of valid values in bounded blocks.
+
+### Moselle validation and performance, 16 December 2026
+
+These local measurements cover the 288 by 432 grid at 500 m, with 46,545
+active cells and 743 hourly updates. The partition counts were 12,279,
+11,897, 11,127 and 11,242. The baseline used mHM `8dddf639` with
+FORCES v0.11.3. The development builds used the two `wild` checkouts
+based on that mHM commit and FORCES `6902d061`, GNU Fortran 16.2, Release,
+OpenMPI and OpenMP. The bundled original example also gave identical
+variable values with the old and new FORCES versions after the CLI fix.
+
+The ECMWF catalogue returned HTTP 429. The two documented ARCO stores
+were accessible directly. The generator checked the 744 timestamps and
+verified equivalent NetCDF and Zarr input values. Remapping used
+equal-area intersections for precipitation and bilinear interpolation
+before daily temperature statistics. Tiny negative precipitation values
+from packing were clipped to zero. No external forcing outside August
+entered the model.
+
+The two hourly measurement cases used uncompressed float32 forcing,
+32 by 32 spatial tiles, 24-hour precipitation and output chunks, one
+daily temperature record per chunk and Zstd output. Each run read
+416,047,104 logical bytes and wrote 5,176,700,928. Medians are taken
+independently over five measurements after a warm-up. MiB/s is the
+median of the individual throughput values.
+
+| MPI ranks | Threads per rank | Input s | Write and close s | Model s | Launcher wall s | MiB/s | Peak MiB per rank |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 1 | 1.777 | 13.354 | 19.666 | 20.784 | 352.4 | 729 |
+| 4 | 1 | 0.538 | 6.051 | 8.005 | 9.309 | 783.4 | 507 |
+
+The hourly I/O ratio was **2.22**. Model speedup was **2.46** with
+61.4% parallel efficiency. Including launch and shutdown, wall-clock
+speedup was 2.23. Both final stores were independently read with xarray.
+All 22 fields and coordinates matched the NetCDF reference, including
+valid-value bits, missing masks, shapes, bounds and reference attributes.
+The final time block held 23 records.
+
+#### Hourly output at 24 km
+
+The same August forcing and static data remain on the 500 m grid.
+With `prepare.py --hydro 24000`, a 48 by 48 input tile maps to one
+L1 cell. The 6 by 9 output grid has 34 active cells. Both Zarr runs
+used 24 by 1 by 1 time, y, x chunks for runoff. Each run read
+416,047,104 and wrote 2,246,832 logical field bytes. The table uses
+one thread and five measured runs after one warm-up per configuration.
+
+| Build and format | MPI ranks | Input s | Write and close s | Model s | Wall s | MiB/s | Peak MiB per process |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original NetCDF | serial | 0.133 | 0.106 | 0.850 | 0.863 | 1667.7 | 112 |
+| wild NetCDF | 1 | 0.138 | 0.102 | 0.870 | 1.981 | 1661.9 | 125 |
+| wild Zarr | 1 | 0.513 | 1.937 | 3.117 | 4.236 | 162.7 | 216 |
+| wild Zarr | 4 | 0.294 | 1.320 | 1.672 | 2.830 | 246.4 | 271 |
+
+Original wall time and memory came from the unmodified serial executable
+at `8dddf639` with FORCES v0.11.3. Internal times and throughput came
+from a separate copy with clocks around the same phases. The final output
+of each configuration, including the timed copy, matched the original
+in all 22 variables and coordinates, with identical masks and valid bits.
+MPI wall time includes mpiexec. Four ranks raised Zarr throughput by
+1.51 times and reduced model time by a factor of 1.86. Serial NetCDF
+was fastest overall. A full runoff chunk holds only 96 bytes before
+compression, so this layout produces many small files.
+
+#### Exploratory 500 m aggregate output
+
+The exploratory matrix below used one aggregate output spanning all
+743 steps. This is a read-heavy workload with only 6,967,296 logical
+output bytes. Some builds and tests ran concurrently with this first
+matrix, so use these numbers as indicative local timings.
+
+| Case | Backend | Ranks × threads | Model s | MiB/s | Peak MiB per rank |
+| --- | --- | ---: | ---: | ---: | ---: |
+| A | NetCDF | 1 × 1 | 5.526 | 2547.7 | 154 |
+| B | NetCDF | 1 × 4 | 3.056 | 2472.8 | 160 |
+| C | Zarr | 1 × 1 | 7.153 | 396.2 | 274 |
+| D | Zarr | 1 × 4 | 4.593 | 383.2 | 296 |
+| E | Zarr | 2 × 1 | 6.057 | 331.0 | 290 |
+| F | Zarr | 4 × 1 | 2.438 | 541.8 | 352 |
+| G | Zarr | 2 × 4 | 4.014 | 406.4 | 281 |
+| H | Zarr | 4 × 2 | 3.193 | 411.5 | 384 |
+
+The aggregate Zarr I/O ratio was **1.37**, below the 1.5 target, with
+2.93 model speedup and 73.4% efficiency. NetCDF had higher I/O throughput
+on this workload. Peak memory per rank increased from C to F. Neither
+ratio predicts scaling on a shared cluster filesystem.
+
+For the additional float64 check, select double-precision output and enable
+`out_sealedstw`, `out_unsatstw` and `out_satstw` on both aggregate cases.
+All 25 fields and coordinates agreed bitwise on valid cells. Basin means
+in mm were 61.866119 for precipitation, 27.146196 for total runoff and
+45.237817 for actual evapotranspiration. The flux difference was
+−10.517895 mm. The storage outputs here are temporal averages. An
+independent mass closure needs initial and final storage and all losses.
+The comparison establishes numerical equivalence, not closure.
+
+The checks covered 167 FORCES tests, 58 mHM Debug tests in serial and
+at one and four OpenMP threads, 37 serial Release tests, and the 36
+curated smoke cases in each Debug configuration. The separate MPI
+slope test passed on two and four ranks. In the 30 complete daily
+intervals, one, two, four and four-by-two hybrid runs all reproduced
+the reference. The standalone FORCES matrix covered 100 thread, tile
+and codec combinations. It measures immediate readback on a warm cache.
+Cold-cache tests, distributed restarts, heterogeneous grids, routing,
+lakes and multi-node runs remain outside this validation. The current
+writer buffers time chunks synchronously. Asynchronous prefetch remains
+an experiment pending memory and thread-safety measurements.

@@ -33,6 +33,9 @@ module mo_mhm_container
   use mo_soil_horizons, only: write_horizon_metadata, read_horizon_bounds, compare_horizon_bounds, validate_horizon_bounds
   use mo_canopy_interc, only: canopy_interc
   use mo_constants, only: nodata_dp
+#ifdef MHM_WITH_ZARR
+  use mo_zarr, only: is_zarr
+#endif
   use mo_grid_io, only: output_dataset, var, daily, monthly, yearly, no_time, time_units_delta
   use mo_netcdf_utils, only: add_var
   use mo_runoff, only: L1_total_runoff, runoff_sat_zone, runoff_unsat_zone
@@ -773,6 +776,11 @@ contains
     character(:), allocatable :: delta
     integer(i4) :: timestamp
     logical :: layered
+#ifdef MHM_WITH_ZARR
+    integer(i4) :: records, scale
+    integer(i4), allocatable :: output_first(:), output_extent(:), output_chunks(:)
+    type(datetime) :: endpoint
+#endif
     real(dp), allocatable :: layer(:), vertices(:)
 
     if (.not.self%io%output_active) return
@@ -857,7 +865,39 @@ contains
       vertices = self%soil%horizon_bounds
     end if
     log_info(*) "Create mHM output file: ", self%io%output_path
+#ifdef MHM_WITH_ZARR
+    records = 0
+    if (is_zarr(self%io%output_path)) then
+      ! Convert one-based input offsets to L1 cell units only for the output store.
+      associate (part => self%exchange%partition)
+        if (part%workers > 1) then
+          scale = nint(self%exchange%level1_resolution/self%exchange%level0_land%cellsize)
+          output_first = 1 + (part%first-1)/scale
+          output_extent = part%extent/scale
+          output_chunks = [part%chunks(:2)/scale,part%chunks(3)]
+        else if (associated(self%exchange%level0_land)) then
+          scale = max(1,nint(self%exchange%level1_resolution/self%exchange%level0_land%cellsize))
+          if (scale > 1) output_chunks = [max(1,32/scale),max(1,32/scale),24]
+        end if
+      end associate
+      endpoint = self%exchange%start_time
+      do while (endpoint < self%exchange%end_time)
+        call endpoint%add(self%exchange%step)
+        if (self%at_output_boundary(endpoint)) records = records+1
+      end do
+    end if
+#endif
     call self%ds_out%init( &
+#ifdef MHM_WITH_ZARR
+      records       = records, &
+      start         = output_first, &
+      extent        = output_extent, &
+      chunks        = output_chunks, &
+      parallel      = self%exchange%partition%workers > 1, &
+#ifdef MHM_WITH_MPI
+      comm          = self%exchange%partition%comm, &
+#endif
+#endif
       path          = self%io%output_path, &
       grid          = self%exchange%level1_land, &
       vars          = vars, &
@@ -867,6 +907,18 @@ contains
       delta         = delta, &
       timestamp     = timestamp, &
       deflate_level = self%output_config%output_deflate_level)
+#ifdef MHM_WITH_ZARR
+    if (is_zarr(self%io%output_path)) then
+      if (layered) then
+        call self%ds_out%store%layer_attribute("units","mm")
+        call self%ds_out%store%layer_attribute("long_name","soil layer top depth")
+        if (self%soil%variable_bottom) call self%ds_out%store%layer_attribute("comment", &
+          "mHM convention: coincident bounds on the final layer indicate an unspecified, spatially variable bottom depth; "// &
+          "they do not imply zero physical thickness.")
+      end if
+      return
+    end if
+#endif
     if (layered) call write_horizon_metadata(self%ds_out%nc, "z", self%soil%variable_bottom, general=.false.)
   end subroutine mhm_create_output
 
@@ -874,6 +926,7 @@ contains
   subroutine mhm_update_output(self)
     class(mhm_t), intent(inout), target :: self
     logical :: write_stamp
+    integer(i8) :: before, after
     integer(i4) :: k, h
     integer(i4) :: model_step
     integer(i4) :: output_steps
@@ -1011,7 +1064,14 @@ contains
       output_steps = self%output_config%output_frequency / model_step
       if (mod(self%exchange%step_count, output_steps) == 0_i4) write_stamp = .true.
     end select
-    if (write_stamp) call self%ds_out%write(self%exchange%time)
+    if (write_stamp) then
+      if (self%exchange%partition%profile) call system_clock(before)
+      call self%ds_out%write(self%exchange%time)
+      if (self%exchange%partition%profile) then
+        call system_clock(after)
+        self%exchange%partition%write_ticks = self%exchange%partition%write_ticks + after-before
+      end if
+    end if
 
   end subroutine mhm_update_output
 
@@ -1651,7 +1711,15 @@ contains
     class(mhm_t), intent(inout), target :: self
     if (self%io%write_restart) call self%create_restart()
     if (self%io%output_active) then
-      call self%ds_out%close()
+      block
+        integer(i8) :: before, after
+        if (self%exchange%partition%profile) call system_clock(before)
+        call self%ds_out%close()
+        if (self%exchange%partition%profile) then
+          call system_clock(after)
+          self%exchange%partition%write_ticks = self%exchange%partition%write_ticks + after-before
+        end if
+      end block
       log_info(*) "Close mHM output file: ", self%io%output_path
     else
       log_info(*) "No mHM output file will be written"

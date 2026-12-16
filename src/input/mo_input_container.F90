@@ -19,6 +19,7 @@ module mo_input_container
   use mo_os, only: path_ext
   use mo_exchange_type, only: exchange_t, var_dp, l1
   use mo_datetime, only: datetime, timedelta, HOUR_SECONDS, DAY_HOURS, one_hour, one_day
+  use mo_domain_partition, only: partition_t
   use mo_grid, only: grid_t, data_t, cartesian, spherical
   use mo_river, only: river_t
   use mo_points, only: points_t
@@ -353,7 +354,8 @@ contains
     input_var_is_ascii = (ext == ".asc") .or. (ext == ".ASC")
   end function input_var_is_ascii
 
-  subroutine input_var_open_dataset(self, kind, timestamp, grid, init_grid, layered)
+  subroutine input_var_open_dataset(self, kind, timestamp, grid, init_grid, layered, window)
+    type(partition_t), optional, intent(in) :: window !< file selection, absent for whole-grid reads
     class(input_var_abc), intent(inout), target :: self
     character(*), intent(in) :: kind !< kind of variable to create dataset for
     integer(i4), intent(in) :: timestamp !< time stamp for the dataset
@@ -374,6 +376,9 @@ contains
     end if
 
     if (self%is_ascii()) then
+      if (present(window)) then
+        if (window%workers > 1) error stop "MPI requires spatially addressable inputs"
+      end if
       if (.not.self%static) then
         log_fatal(*) "Input: ASCII input is only supported for static variables. Variable: ", trim(self%name)
         error stop 1
@@ -395,7 +400,16 @@ contains
     if (init_grid) grid_init_var = self%name ! allocate variable name for grid initialization (non-present otherwise)
     vars(1) = var(name=var_name, kind=kind, static=self%static, layered=layered_, allow_static=self%allow_static)
     ! TODO: make tol configurable in case of single precision variables with small values
-    call self%ds%init(path=self%path, vars=vars, timestamp=timestamp, grid=grid, grid_init_var=grid_init_var, tol=1.0e-5_dp)
+#ifdef MHM_WITH_ZARR
+    if (present(window)) then
+      call self%ds%init(path=self%path,vars=vars,timestamp=timestamp,grid=grid,grid_init_var=grid_init_var, &
+        tol=1.0e-5_dp,start=window%first,cnt=window%count)
+    else
+#endif
+      call self%ds%init(path=self%path, vars=vars, timestamp=timestamp, grid=grid, grid_init_var=grid_init_var, tol=1.0e-5_dp)
+#ifdef MHM_WITH_ZARR
+    end if
+#endif
     self%static = self%ds%static
     self%stepping = merge(no_time, self%ds%timestep, self%static)
     self%var_id = self%ds%var_index(self%name)
@@ -1175,7 +1189,8 @@ contains
       stop 1
     else if (self%morph_mask%provided) then
       init_grid = need_grid(self%tgt_level0, self%exchange%level0) ! associate grid if not yet done
-      call self%morph_mask%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid)
+      call self%morph_mask%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid, &
+        window=self%exchange%partition)
       if (.not.self%morph_mask%is_ascii()) call self%morph_mask%ds%close() ! morph mask not read, since we only need the grid information
       call self%morph_mask%set_mask(self%exchange%level0%mask) ! only done for masks
     end if
@@ -1187,7 +1202,8 @@ contains
       stop 1
     else if (self%dem%provided) then
       init_grid = need_grid(self%tgt_level0, self%exchange%level0) ! associate grid if not yet done
-      call self%dem%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid)
+      call self%dem%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid, &
+        window=self%exchange%partition)
       allocate(real_work(self%dem%grid%ncells, 1))
       call self%dem%read_static(real_work(:, 1))
       if (self%owns_river_l0) call self%river_l0%set_elevation(real_work(:, 1))
@@ -1219,10 +1235,12 @@ contains
     else if (self%slope%provided) then
       if (self%owns_river_l0) then
         init_grid = need_grid(self%tgt_level0, self%exchange%level0)
-        call self%slope%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid)
+        call self%slope%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid, &
+        window=self%exchange%partition)
       else
         init_grid = need_level0_land_grid(self%tgt_level0, self%exchange%level0, self%exchange%level0_land)
-        call self%slope%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid)
+        call self%slope%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid, &
+        window=self%exchange%partition)
       end if
       allocate(real_work(self%slope%grid%ncells, 1))
       call self%slope%read_static(real_work(:, 1))
@@ -1244,7 +1262,8 @@ contains
       stop 1
     else if (self%aspect%provided) then
       init_grid = need_level0_land_grid(self%tgt_level0, self%exchange%level0, self%exchange%level0_land)
-      call self%aspect%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid)
+      call self%aspect%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid, &
+        window=self%exchange%partition)
       call self%exchange%aspect%prepare_storage("Input", no_time, [self%aspect%grid%ncells])
       call self%aspect%read_static(self%exchange%aspect%data)
     end if
@@ -1256,7 +1275,8 @@ contains
       stop 1
     else if (self%facc%provided) then
       init_grid = need_grid(self%tgt_level0, self%exchange%level0) ! associate grid if not yet done
-      call self%facc%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid)
+      call self%facc%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid, &
+        window=self%exchange%partition)
       call self%exchange%facc%prepare_storage("Input", no_time, [self%facc%grid%ncells])
       call self%facc%read_static(self%exchange%facc%data)
     end if
@@ -1268,7 +1288,8 @@ contains
       stop 1
     else if (self%geo_class%provided) then
       init_grid = need_level0_land_grid(self%tgt_level0, self%exchange%level0, self%exchange%level0_land)
-      call self%geo_class%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid)
+      call self%geo_class%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid, &
+        window=self%exchange%partition)
       call self%exchange%geo_unit%prepare_storage("Input", no_time, [self%geo_class%grid%ncells])
       call self%geo_class%read_static(self%exchange%geo_unit%data)
     end if
@@ -1280,7 +1301,8 @@ contains
       stop 1
     else if (self%soil_class%provided) then
       init_grid = need_level0_land_grid(self%tgt_level0, self%exchange%level0, self%exchange%level0_land)
-      call self%soil_class%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid)
+      call self%soil_class%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid, &
+        window=self%exchange%partition)
       if (.not.self%soil_horizon_class%provided) then
         call self%exchange%soil_id%prepare_storage("Input", no_time, [self%soil_class%grid%ncells, 1_i8])
         call self%soil_class%read_static(self%exchange%soil_id%data(:, 1))
@@ -1299,7 +1321,8 @@ contains
     else if (self%soil_horizon_class%provided) then
       init_grid = need_level0_land_grid(self%tgt_level0, self%exchange%level0, self%exchange%level0_land)
       call self%soil_horizon_class%open_dataset( &
-        kind="i4", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid, layered=.true.)
+        kind="i4", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid, &
+        window=self%exchange%partition, layered=.true.)
       call self%exchange%soil_id%prepare_storage( &
         "Input", no_time, [self%soil_horizon_class%grid%ncells, int(self%soil_horizon_class%ds%nlayers, i8)])
       call self%soil_horizon_class%read_static(self%exchange%soil_id%data)
@@ -1319,13 +1342,15 @@ contains
       allocate(lake_soil_full(self%exchange%level0%ncells))
       if (self%soil_class%provided) then
         init_grid = need_grid(self%tgt_level0, self%exchange%level0)
-        call self%soil_class%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid)
+        call self%soil_class%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid, &
+        window=self%exchange%partition)
         call self%soil_class%read_static(lake_soil_full)
       else
         ! layered horizon class: read the top horizon (layer 1) on the full level-0 grid
         init_grid = need_grid(self%tgt_level0, self%exchange%level0)
         call self%soil_horizon_class%open_dataset( &
-          kind="i4", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid, layered=.true.)
+          kind="i4", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid, &
+        window=self%exchange%partition, layered=.true.)
         block
           integer(i4), allocatable :: horizon_work(:, :)
           allocate(horizon_work(self%exchange%level0%ncells, int(self%soil_horizon_class%ds%nlayers, i4)))
@@ -1394,7 +1419,8 @@ contains
     if (associated(self%exchange%level0_lake) .and. self%owns_river_l0 .and. self%geo_class%provided) then
       allocate(lake_geo_full(self%exchange%level0%ncells))
       init_grid = need_grid(self%tgt_level0, self%exchange%level0)
-      call self%geo_class%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid)
+      call self%geo_class%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0, init_grid=init_grid, &
+        window=self%exchange%partition)
       call self%geo_class%read_static(lake_geo_full)
       allocate(lake_geo_full_2d(self%exchange%level0%nx, self%exchange%level0%ny))
       call self%exchange%level0%unpack_into(lake_geo_full, lake_geo_full_2d)
@@ -1413,7 +1439,8 @@ contains
       stop 1
     else if (self%lai_class%provided) then
       init_grid = need_level0_land_grid(self%tgt_level0, self%exchange%level0, self%exchange%level0_land)
-      call self%lai_class%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid)
+      call self%lai_class%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid, &
+        window=self%exchange%partition)
       call self%exchange%lai_class%prepare_storage("Input", no_time, [self%lai_class%grid%ncells])
       call self%lai_class%read_static(self%exchange%lai_class%data)
     end if
@@ -1424,7 +1451,8 @@ contains
       stop 1
     else if (self%meteo_mask%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%meteo_mask%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%meteo_mask%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       if (.not.self%meteo_mask%is_ascii()) call self%meteo_mask%ds%close()
       call self%meteo_mask%set_mask(self%exchange%level2%mask)
     end if
@@ -1435,7 +1463,8 @@ contains
       stop 1
     else if (self%pre%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%pre%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%pre%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%pre, self%exchange%raw_pre)
       if (self%pre%static) then
         call self%exchange%raw_pre%prepare_storage("Input", self%pre%stepping, [self%pre%grid%ncells])
@@ -1449,7 +1478,8 @@ contains
       stop 1
     else if (self%pet%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%pet%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%pet%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%pet, self%exchange%raw_pet)
       if (self%pet%static) then
         call self%exchange%raw_pet%prepare_storage("Input", self%pet%stepping, [self%pet%grid%ncells])
@@ -1463,7 +1493,8 @@ contains
       stop 1
     else if (self%temp%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%temp%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%temp%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%temp, self%exchange%raw_temp)
       if (self%temp%static) then
         call self%exchange%raw_temp%prepare_storage("Input", self%temp%stepping, [self%temp%grid%ncells])
@@ -1477,7 +1508,8 @@ contains
       stop 1
     else if (self%tann%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%tann%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%tann%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%tann, self%exchange%raw_tann)
       if (self%tann%static) then
         call self%exchange%raw_tann%prepare_storage("Input", self%tann%stepping, [self%tann%grid%ncells])
@@ -1491,7 +1523,8 @@ contains
       stop 1
     else if (self%tmin%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%tmin%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%tmin%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%tmin, self%exchange%raw_tmin)
       if (self%tmin%static) then
         call self%exchange%raw_tmin%prepare_storage("Input", self%tmin%stepping, [self%tmin%grid%ncells])
@@ -1505,7 +1538,8 @@ contains
       stop 1
     else if (self%tmax%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%tmax%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%tmax%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%tmax, self%exchange%raw_tmax)
       if (self%tmax%static) then
         call self%exchange%raw_tmax%prepare_storage("Input", self%tmax%stepping, [self%tmax%grid%ncells])
@@ -1519,7 +1553,8 @@ contains
       stop 1
     else if (self%ssrd%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%ssrd%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%ssrd%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%ssrd, self%exchange%raw_ssrd)
       if (self%ssrd%static) then
         call self%exchange%raw_ssrd%prepare_storage("Input", self%ssrd%stepping, [self%ssrd%grid%ncells])
@@ -1533,7 +1568,8 @@ contains
       stop 1
     else if (self%strd%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%strd%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%strd%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%strd, self%exchange%raw_strd)
       if (self%strd%static) then
         call self%exchange%raw_strd%prepare_storage("Input", self%strd%stepping, [self%strd%grid%ncells])
@@ -1547,7 +1583,8 @@ contains
       stop 1
     else if (self%netrad%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%netrad%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%netrad%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%netrad, self%exchange%raw_netrad)
       if (self%netrad%static) then
         call self%exchange%raw_netrad%prepare_storage("Input", self%netrad%stepping, [self%netrad%grid%ncells])
@@ -1561,7 +1598,8 @@ contains
       stop 1
     else if (self%eabs%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%eabs%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%eabs%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%eabs, self%exchange%raw_eabs)
       if (self%eabs%static) then
         call self%exchange%raw_eabs%prepare_storage("Input", self%eabs%stepping, [self%eabs%grid%ncells])
@@ -1575,7 +1613,8 @@ contains
       stop 1
     else if (self%wind%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%wind%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%wind%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%wind, self%exchange%raw_wind)
       if (self%wind%static) then
         call self%exchange%raw_wind%prepare_storage("Input", self%wind%stepping, [self%wind%grid%ncells])
@@ -1589,7 +1628,8 @@ contains
       stop 1
     else if (self%tdew%provided) then
       init_grid = need_grid(self%tgt_level2, self%exchange%level2)
-      call self%tdew%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid)
+      call self%tdew%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level2, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%tdew, self%exchange%raw_tdew)
       if (self%tdew%static) then
         call self%exchange%raw_tdew%prepare_storage("Input", self%tdew%stepping, [self%tdew%grid%ncells])
@@ -1604,7 +1644,8 @@ contains
       stop 1
     else if (self%hydro_mask%provided) then
       init_grid = need_grid(self%tgt_level1_land, self%exchange%level1_land) ! associate grid if not yet done
-      call self%hydro_mask%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level1_land, init_grid=init_grid)
+      call self%hydro_mask%open_dataset(kind="i4", timestamp=ts, grid=self%exchange%level1_land, init_grid=init_grid, &
+        window=self%exchange%partition)
       if (.not.self%hydro_mask%is_ascii()) call self%hydro_mask%ds%close() ! hydro mask not read, since we only need the grid information
       call self%hydro_mask%set_mask(self%exchange%level1_land%mask) ! only done for masks
     end if
@@ -1616,7 +1657,8 @@ contains
       stop 1
     else if (self%runoff%provided) then
       init_grid = need_grid(self%tgt_level1_land, self%exchange%level1_land) ! associate grid if not yet done
-      call self%runoff%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level1_land, init_grid=init_grid)
+      call self%runoff%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level1_land, init_grid=init_grid, &
+        window=self%exchange%partition)
       call sync_input_var_meta(self%runoff, self%exchange%runoff_total)
     end if
 
@@ -1709,7 +1751,12 @@ contains
     lat_name = trim(self%config%input%morph_lat_var(id(1)))
     lon_name = trim(self%config%input%morph_lon_var(id(1)))
     scope_info(s,*) "Read level-0 geographic coordinates from latlon file: ", path
+#ifdef MHM_WITH_ZARR
+    call self%exchange%level0%aux_from_netcdf(path,lat=lat_name,lon=lon_name, &
+      start=self%exchange%partition%first,cnt=self%exchange%partition%count)
+#else
     call self%exchange%level0%aux_from_netcdf(path, lat=lat_name, lon=lon_name)
+#endif
   end subroutine input_read_latlon_aux
 
   !> \brief Read static lake metadata, snap outlets to L0 cells, and delineate lake footprints.

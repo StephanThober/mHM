@@ -15,6 +15,7 @@ set(sources
   common/mo_cli_support.f90
   common/mo_common_constants.f90
   common/mo_version.F90
+  domain/mo_domain_partition.F90
   domain/mo_domain.F90
   domain/mo_soil_horizons.F90
   domain/mo_exchange_type.F90
@@ -128,7 +129,12 @@ endif()
 file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../version_forces.txt" ver_forces LIMIT_COUNT 1)
 # cmake directive to specify forces version: CPM_forces_VERSION
 set(CPM_forces_VERSION "${ver_forces}" CACHE STRING "FORCES version to download with CPM.")
-set(FORCES_WITH_MPI OFF CACHE BOOL "mHM v6 currently runs without MPI." FORCE)
+foreach(feature MPI ZARR)
+  set(FORCES_WITH_${feature} ${MHM_WITH_${feature}} CACHE BOOL "Follow mHM feature selection." FORCE)
+  if(MHM_WITH_${feature})
+    target_compile_definitions(${LIB_NAME} PUBLIC MHM_WITH_${feature})
+  endif()
+endforeach()
 set(FORCES_WITH_OpenMP ${MHM_WITH_OpenMP} CACHE BOOL
   "Build FORCES with OpenMP support (follows MHM_WITH_OpenMP)." FORCE
 )
@@ -163,6 +169,9 @@ if(MHM_BUILD_LIB_SHARED OR MHM_BUILD_LIB_PIC)
   set_property(TARGET forces PROPERTY POSITION_INDEPENDENT_CODE ON)
 endif()
 target_link_libraries(${LIB_NAME} PUBLIC forces)
+if(MHM_WITH_ZARR AND NOT TARGET forces_zarr_fortran)
+  message(FATAL_ERROR "MHM_WITH_ZARR needs a Zarr-enabled FORCES checkout. Set MHM_BUILD_FORCES_PATH.")
+endif()
 
 if(DEFINED SKBUILD_STATE AND "${SKBUILD_STATE}" MATCHES "sdist")
   get_filename_component(forces_bundle_dir "${CMAKE_CURRENT_SOURCE_DIR}/../forces" REALPATH)

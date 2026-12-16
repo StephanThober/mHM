@@ -1,4 +1,18 @@
 enable_testing()
+
+add_executable(test_domain_partition test_domain_partition.f90)
+target_link_libraries(test_domain_partition PRIVATE mhm_lib)
+add_test(NAME test_domain_partition COMMAND test_domain_partition)
+if(MHM_WITH_MPI)
+  find_package(MPI REQUIRED COMPONENTS Fortran)
+  add_executable(test_mpi_slope test_mpi_slope.f90)
+  target_link_libraries(test_mpi_slope PRIVATE mhm_lib)
+  foreach(workers 2 4)
+    add_test(NAME test_mpi_slope_${workers}
+      COMMAND ${MPIEXEC_EXECUTABLE} ${MPIEXEC_NUMPROC_FLAG} ${workers} ${MPIEXEC_PREFLAGS}
+        $<TARGET_FILE:test_mpi_slope> ${MPIEXEC_POSTFLAGS})
+  endforeach()
+endif()
 include(${PROJECT_SOURCE_DIR}/CI-scripts/stage_run.cmake)
 
 set(LIB_NAME mhm_lib)

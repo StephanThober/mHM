@@ -10,8 +10,11 @@
 !> \ingroup f_domain
 #include "logging.h"
 module mo_domain
+#ifdef MHM_WITH_ZARR
+  use mo_zarr, only: is_zarr
+#endif
   use mo_logging
-  use mo_kind, only: i4, dp
+  use mo_kind, only: i4, i8, dp
   use mo_exchange_type, only: exchange_t
   ! containers
   use mo_input_container, only: input_t
@@ -101,6 +104,20 @@ contains
     call self%mlm%configure(domain_main_file, out_file)
     call self%mrm%configure(domain_main_file, out_file)
     call self%exchange%parameters%seal()
+    call self%exchange%partition%init()
+    if (self%exchange%partition%workers > 1) then
+      if (self%exchange%n_domains /= 1 .or. self%mrm%active .or. self%mlm%active .or. self%input%fdir%provided) &
+        error stop "MPI requires a single land domain without routing, flow direction or lakes"
+      if (self%mpr%read_restart .or. self%mpr%write_restart .or. self%mhm%io%read_restart .or. self%mhm%io%write_restart) &
+        error stop "Distributed restarts are not supported"
+      if (.not.self%input%pre%provided) error stop "MPI requires a precipitation store"
+#ifdef MHM_WITH_ZARR
+      if (self%mhm%io%output_active) then
+        if (.not.is_zarr(self%mhm%io%output_path)) error stop "MPI requires .zarr output"
+      end if
+#endif
+      call self%exchange%partition%select_window(self%input%pre%path,self%input%pre%name)
+    end if
   end subroutine domain_configure
 
   !> \brief Restore restart-owned model definition before fields are connected.
@@ -119,8 +136,23 @@ contains
   !> \details Check for dependencies and connect exchanged arrays between components after configuration.
   subroutine domain_connect(self)
     class(domain_t), intent(inout), target :: self ! needs "target" so components can safely point to "exchange"
+    integer(i4) :: scale
     log_info(*) "CONNECT COMPONENTS"
     call self%input%connect()
+    if (self%exchange%partition%workers > 1) then
+      ! Each rank must own whole L1 aggregation footprints, including at the outer edges.
+      associate (l0 => self%exchange%level0_land, l2 => self%exchange%level2, part => self%exchange%partition)
+        if (.not.l0%is_matching(l2,tol=1.e-5_dp)) error stop "MPI requires matching L0 and L2 grids and masks"
+        scale = nint(self%exchange%level1_resolution/l0%cellsize)
+        if (scale < 1 .or. abs(scale*l0%cellsize-self%exchange%level1_resolution)>1.e-5_dp) &
+          error stop "MPI requires an integral L1 to L0 cell size ratio"
+        if (any(mod(part%chunks(:2),scale) /= 0) .or. any(mod(part%extent,scale) /= 0)) &
+          error stop "MPI input tiles and domain must contain whole L1 cells"
+        if (scale > 1 .and. (self%input%hydro_mask%provided .or. self%input%runoff%provided)) &
+          error stop "Coarse MPI grids require an L1 mask derived from L0 and no external runoff"
+        call self%exchange%partition%validate(l0%ncells)
+      end associate
+    end if
     if (self%mpr%active) call self%mpr%connect()
     if (self%meteo%active) call self%meteo%connect()
     if (self%mhm%active) call self%mhm%connect()
@@ -141,13 +173,20 @@ contains
     if (self%mhm%active) call self%mhm%initialize()
     if (self%mlm%active) call self%mlm%initialize()
     if (self%mrm%active) call self%mrm%initialize()
+    if (self%exchange%partition%profile) call system_clock(self%exchange%partition%loop_ticks)
   end subroutine domain_initialize
 
   !> \brief Update the domain for the current time step.
   subroutine domain_update(self)
     class(domain_t), intent(inout), target :: self
+    integer(i8) :: before, after
     call self%exchange%update()
+    if (self%exchange%partition%profile) call system_clock(before)
     call self%input%update()
+    if (self%exchange%partition%profile) then
+      call system_clock(after)
+      self%exchange%partition%read_ticks = self%exchange%partition%read_ticks + after-before
+    end if
     if (self%mpr%active) call self%mpr%update()
     if (self%meteo%active) call self%meteo%update()
     if (self%mhm%active) call self%mhm%update()
@@ -165,6 +204,7 @@ contains
     if (self%mhm%active) call self%mhm%finalize()
     if (self%mlm%active) call self%mlm%finalize()
     if (self%mrm%active) call self%mrm%finalize()
+    call self%exchange%partition%report()
   end subroutine domain_finalize
 
   !> \brief Release publications and component-owned runtime data after all finalizers have completed.
