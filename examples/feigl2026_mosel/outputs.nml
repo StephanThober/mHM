@@ -1,0 +1,25 @@
+&output_mhm
+  output_deflate_level    = 6
+  output_double_precision = .true.
+  output_time_reference   = 2
+  output_frequency        = -1
+  out_interception        = .true.
+  out_SWC                 = .true.
+  out_PET                 = .true.
+  out_aET_all             = .true.
+  out_q                   = .true.
+  out_qd                  = .true.
+  out_qif                 = .true.
+  out_qis                 = .true.
+  out_qb                  = .true.
+  out_recharge            = .true.
+/
+
+&output_mrm
+  output_deflate_level    = 6
+  output_double_precision = .true.
+  output_time_reference   = 2
+  output_frequency        = -1
+  out_Qrouted             = .true.
+  out_RivTemp             = .false.
+/
