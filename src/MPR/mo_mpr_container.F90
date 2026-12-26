@@ -68,6 +68,7 @@ module mo_mpr_container
   use mo_mpr_pet, only: priestley_taylor_alpha, bulksurface_resistance
   use mo_mpr_aerodynamics, only: aerodynamical_resistance
   use mo_mpr_runoff, only: mpr_runoff
+  use mo_mpr_feigl2026, only: feigl_max_interception, feigl_slope_degree
   use mo_soil_database, only: soil_database_t
   use mo_geology_classdefinition, only: geology_classdefinition_t
   use mo_netcdf, only: NcDataset, NcDimension, NcVariable
@@ -189,6 +190,14 @@ module mo_mpr_container
     real(dp), allocatable :: slope_emp(:) !< empirical slope distribution on level0
   end type mpr_preproc_state_t
 
+  !> \class   mpr_feigl_state_t
+  !> \brief   Parameter-independent predictors of the optional Feigl et al. (2026) transfer functions.
+  type :: mpr_feigl_state_t
+    logical :: active = .false. !< whether transfer_function_set=1 selects the Feigl et al. (2026) functions
+    real(dp), allocatable :: slope_degree(:) !< level0 slope converted from percent to degree
+    real(dp), allocatable :: lai_mean(:) !< level0 temporal mean of the cached LAI periods
+  end type mpr_feigl_state_t
+
   !> \class   mpr_t
   !> \brief   Class for a single MPR process container.
   type, public :: mpr_t
@@ -210,6 +219,7 @@ module mo_mpr_container
     type(mpr_neutron_state_t) :: neutron !< cached neutron parameter fields
     type(mpr_runoff_state_t) :: runoff !< cached runoff/baseflow parameter fields
     type(mpr_preproc_state_t) :: preproc !< resolved preprocessing inputs and derived support fields
+    type(mpr_feigl_state_t) :: feigl !< optional Feigl et al. (2026) transfer-function predictors
   contains
     procedure :: set_dims   => mpr_set_dims
     procedure :: configure  => mpr_configure
@@ -236,6 +246,7 @@ module mo_mpr_container
     procedure, private :: init_upscaler                   => mpr_init_upscaler
     procedure, private :: init_slope_emp                  => mpr_init_slope_emp
     procedure, private :: init_temporal_cache             => mpr_init_temporal_cache
+    procedure, private :: init_feigl_cache                => mpr_init_feigl_cache
     procedure, private :: init_land_cover_timing          => mpr_init_land_cover_timing
     procedure, private :: init_land_cover_cache           => mpr_init_land_cover_cache
     procedure, private :: init_land_cover_fraction_cache  => mpr_init_land_cover_fraction_cache
@@ -442,6 +453,18 @@ contains
         if (allocated(self%lai%var_name)) deallocate(self%lai%var_name)
       end if
       if (allocated(self%lai%lut_path)) deallocate(self%lai%lut_path)
+    end if
+    self%feigl%active = self%config%transfer_function_set(id(1)) == 1_i4
+    if (self%feigl%active) then
+      if (all(self%exchange%config%processes%soil_moisture /= [1_i4, 2_i4])) then
+        log_fatal(*) "MPR: transfer_function_set=1 requires soil_moisture process case 1 or 2."
+        error stop 1
+      end if
+      if (self%exchange%config%processes%neutrons /= 0_i4) then
+        log_fatal(*) "MPR: transfer_function_set=1 does not support the neutrons process."
+        error stop 1
+      end if
+      log_info(*) "MPR: using the Feigl et al. (2026) transfer functions (doi:10.1038/s44221-026-00583-3)."
     end if
     call self%configure_parameters()
     call self%declare_contract()
@@ -900,7 +923,7 @@ contains
     ! declare MPR prerequisites in the exchange contract
     pet_process = self%exchange%config%processes%pet
     need_lai_cache = self%exchange%config%processes%interception > 0_i4 .or. &
-      pet_process == -1_i4 .or. pet_process == 2_i4 .or. pet_process == 3_i4
+      pet_process == -1_i4 .or. pet_process == 2_i4 .or. pet_process == 3_i4 .or. self%feigl%active
     require_lai_class = self%config%lai_time_step(id(1)) == 0_i4 .and. need_lai_cache
 
     if (self%read_restart) then
@@ -997,6 +1020,7 @@ contains
     self%exchange%model_horizon_bottom_variable = self%soil%variable_bottom
     ! Cache parameter-independent temporal inputs once. Parameter-derived fields are rebuilt in initialize.
     call self%init_temporal_cache()
+    if (self%feigl%active) call self%init_feigl_cache()
   end subroutine mpr_connect
 
   !> \brief Create an MPR restart file.
@@ -1024,6 +1048,7 @@ contains
     call nc_var%setAttribute("time_stamp", self%exchange%time%str())
     call nc_var%setAttribute("domain", self%exchange%nml_domain_id)
     call nc_var%setAttribute("lai_time_step", self%config%lai_time_step(self%exchange%nml_domain_id))
+    call nc_var%setAttribute("transfer_function_set", self%config%transfer_function_set(self%exchange%nml_domain_id))
     call nc_var%setAttribute("n_lai_periods", self%lai%n_periods)
     call nc_var%setAttribute("n_land_cover_periods", self%land_cover%n_periods)
     call nc%close()
@@ -2218,7 +2243,7 @@ contains
 
     pet_process = self%exchange%config%processes%pet
     need_lai_cache = self%exchange%config%processes%interception > 0_i4 .or. &
-      any(pet_process == [-1_i4, 2_i4, 3_i4])
+      any(pet_process == [-1_i4, 2_i4, 3_i4]) .or. self%feigl%active
     if (need_lai_cache) then
       call self%build_lai_l0_cache()
     end if
@@ -2231,6 +2256,49 @@ contains
     log_info(*) "MPR: static temporal input cache initialized (nLAI=", n2s(self%lai%n_periods), &
       ", nLC=", n2s(self%land_cover%n_periods), ")."
   end subroutine mpr_init_temporal_cache
+
+  !> \brief Validate and cache the static predictors of the Feigl et al. (2026) transfer functions.
+  !> \details Slope is converted from the mHM percent unit to the degree unit of the publication and
+  !! LAI is averaged over the cached periods, replacing the static `lai_agg` input of the original setup.
+  subroutine mpr_init_feigl_cache(self)
+    class(mpr_t), intent(inout), target :: self
+    integer(i4) :: n_cells
+
+    call self%exchange%check_data(self%exchange%dem, "MPR")
+    call self%exchange%check_data(self%exchange%mat, "MPR")
+    call self%exchange%check_data(self%exchange%mat_range, "MPR")
+    n_cells = int(self%exchange%level0_land%nCells, i4)
+    if (size(self%exchange%dem%data) /= n_cells .or. size(self%exchange%mat%data) /= n_cells &
+        .or. size(self%exchange%mat_range%data) /= n_cells) then
+      log_fatal(*) "MPR: dem, mat and mat_range must match level0 land nCells for transfer_function_set=1."
+      error stop 1
+    end if
+    if (any(.not.ieee_is_finite(self%exchange%dem%data)) .or. any(.not.ieee_is_finite(self%exchange%mat%data)) &
+        .or. any(.not.ieee_is_finite(self%exchange%mat_range%data))) then
+      log_fatal(*) "MPR: dem, mat and mat_range must be finite on all land cells for transfer_function_set=1."
+      error stop 1
+    end if
+    if (any(eq(self%exchange%mat%data, 0.0_dp))) then
+      log_fatal(*) "MPR: mat must be nonzero for the Feigl et al. (2026) conductivity function."
+      error stop 1
+    end if
+    if (any(self%exchange%mat_range%data <= 0.0_dp)) then
+      log_fatal(*) "MPR: mat_range must be positive for the Feigl et al. (2026) field-capacity function."
+      error stop 1
+    end if
+    if (.not.allocated(self%lai%l0_cache)) then
+      log_fatal(*) "MPR: LAI level0 cache not available for transfer_function_set=1."
+      error stop 1
+    end if
+    if (allocated(self%feigl%slope_degree)) deallocate(self%feigl%slope_degree)
+    if (allocated(self%feigl%lai_mean)) deallocate(self%feigl%lai_mean)
+    allocate(self%feigl%slope_degree(n_cells), self%feigl%lai_mean(n_cells))
+    self%feigl%slope_degree = feigl_slope_degree(self%exchange%slope%data)
+    self%feigl%lai_mean = sum(self%lai%l0_cache, dim=2) / real(size(self%lai%l0_cache, 2), dp)
+    log_info(*) "MPR: Feigl et al. (2026) predictors cached (mat ", n2s(minval(self%exchange%mat%data)), " to ", &
+      n2s(maxval(self%exchange%mat%data)), " degC, mean LAI ", n2s(minval(self%feigl%lai_mean)), " to ", &
+      n2s(maxval(self%feigl%lai_mean)), ")."
+  end subroutine mpr_init_feigl_cache
 
   !> \brief Rebuild all fields derived from the current named parameter values.
   subroutine mpr_initialize_parameter_cache(self)
@@ -2696,7 +2764,11 @@ contains
     allocate(max_interception_l0(self%exchange%level0_land%ncells))
     allocate(max_interception_l1(self%exchange%level1_land%ncells))
     do lai_idx = 1_i4, self%lai%n_periods
-      max_interception_l0 = interception_param(1) * self%lai%l0_cache(:, lai_idx)
+      if (self%feigl%active) then
+        max_interception_l0 = feigl_max_interception(self%lai%l0_cache(:, lai_idx))
+      else
+        max_interception_l0 = interception_param(1) * self%lai%l0_cache(:, lai_idx)
+      end if
       call self%upscaler%execute(max_interception_l0, max_interception_l1, upscaling_operator=up_a_mean)
       do land_cover_idx = 1_i4, self%land_cover%n_periods
         self%canopy%max_interception_cache(:, lai_idx, land_cover_idx) = max_interception_l1
@@ -3028,6 +3100,17 @@ contains
           self%soil%sm_deficit_fc_l0(:, land_cover_idx), self%soil%ks_var_h_l0(:, land_cover_idx), &
           self%soil%ks_var_v_l0(:, land_cover_idx), self%neutron%bulk_density_cache(:, :, land_cover_idx), &
           self%neutron%lattice_water_cache(:, :, land_cover_idx), neutron_param=neutron_param)
+      else if (self%feigl%active) then
+        call mpr_helper_soil_moisture( &
+          self%soil%db, soil_process, neutron_process, soil_param, self%land_cover%l0_cache(:, land_cover_idx), &
+          self%exchange%soil_id%data(:, :n_soil_layers), self%upscaler, &
+          self%soil%thresh_jarvis_cache, self%soil%sm_exponent_cache(:, :, land_cover_idx), &
+          self%soil%sm_saturation_cache(:, :, land_cover_idx), self%soil%sm_field_capacity_cache(:, :, land_cover_idx), &
+          self%soil%wilting_point_cache(:, :, land_cover_idx), self%soil%f_roots_cache(:, :, land_cover_idx), &
+          self%soil%sm_deficit_fc_l0(:, land_cover_idx), self%soil%ks_var_h_l0(:, land_cover_idx), &
+          self%soil%ks_var_v_l0(:, land_cover_idx), dem_l0=self%exchange%dem%data, &
+          slope_degree_l0=self%feigl%slope_degree, mat_l0=self%exchange%mat%data, &
+          mat_range_l0=self%exchange%mat_range%data, lai_mean_l0=self%feigl%lai_mean)
       else
         call mpr_helper_soil_moisture( &
           self%soil%db, soil_process, neutron_process, soil_param, self%land_cover%l0_cache(:, land_cover_idx), &
@@ -3039,6 +3122,17 @@ contains
           self%soil%ks_var_v_l0(:, land_cover_idx))
       end if
     end do
+    if (self%feigl%active) then
+      if (any(.not.ieee_is_finite(self%soil%sm_saturation_cache)) &
+          .or. any(.not.ieee_is_finite(self%soil%sm_field_capacity_cache)) &
+          .or. any(.not.ieee_is_finite(self%soil%wilting_point_cache)) &
+          .or. any(.not.ieee_is_finite(self%soil%f_roots_cache)) &
+          .or. any(.not.ieee_is_finite(self%soil%ks_var_h_l0)) .or. any(.not.ieee_is_finite(self%soil%ks_var_v_l0)) &
+          .or. any(.not.ieee_is_finite(self%soil%sm_deficit_fc_l0))) then
+        log_fatal(*) "MPR: the Feigl et al. (2026) transfer functions produced non-finite soil parameters."
+        error stop 1
+      end if
+    end if
 
   end subroutine mpr_init_soil_cache
 
@@ -3509,6 +3603,9 @@ contains
     if (allocated(self%lai%l0_cache)) deallocate(self%lai%l0_cache)
     if (allocated(self%lai%period_start)) deallocate(self%lai%period_start)
     if (allocated(self%lai%period_end)) deallocate(self%lai%period_end)
+    if (allocated(self%feigl%slope_degree)) deallocate(self%feigl%slope_degree)
+    if (allocated(self%feigl%lai_mean)) deallocate(self%feigl%lai_mean)
+    self%feigl%active = .false.
     if (allocated(self%canopy%max_interception_cache)) deallocate(self%canopy%max_interception_cache)
     if (allocated(self%snow%thresh_temp_cache)) deallocate(self%snow%thresh_temp_cache)
     if (allocated(self%snow%degday_dry_cache)) deallocate(self%snow%degday_dry_cache)

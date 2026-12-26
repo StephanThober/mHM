@@ -5,6 +5,7 @@ set(sources
   MPR/mo_mpr_aerodynamics.f90
   MPR/mo_mpr_constants.f90
   MPR/mo_mpr_container.F90
+  MPR/mo_mpr_feigl2026.f90
   MPR/mo_mpr_helpers.F90
   MPR/mo_mpr_neutrons.f90
   MPR/mo_mpr_pet.f90

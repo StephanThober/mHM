@@ -259,6 +259,19 @@ algorithm finds good solutions for the transfer functions parameters
 in turn, implies a great reduction of complexity since $K \times n \gg s$, where $n$ denotes the total number of cells of a given basin
 at level-1.
 
+### Optional AI-generated transfer functions (Feigl et al., 2026)
+
+Setting `transfer_function_set = 1` in `config_mpr` replaces the default transfer functions of
+saturated hydraulic conductivity, saturated water content, field capacity, forest and pervious
+root fractions, and maximum canopy interception with the fixed equations published by Feigl,
+Herrnegger and Schulz (2026, Nature Water, doi:10.1038/s44221-026-00583-3). They use elevation,
+slope (converted from percent to degree), mean LAI, and the climate predictors `mat` (mean annual
+air temperature) and `mat_range` (mean annual range of monthly mean temperature), which are read
+by Input from `mat_path`/`mat_range_path`. The option supports soil-moisture cases 1 and 2 without
+neutrons; the remaining parameters keep their default transfer functions and registered values.
+A reproducible Mosel example, the source verification, and its limitations are documented in
+`examples/feigl2026_mosel/BERICHT.md`.
+
 <a name="param_est"></a>
 
 ## The Parameter Estimation Problem

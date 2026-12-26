@@ -162,6 +162,8 @@ module mo_input_container
     type(input_var_dp) :: dem !< input variable for digital elevation model
     type(input_var_dp) :: slope !< input variable for slope
     type(input_var_dp) :: aspect !< input variable for aspect
+    type(input_var_dp) :: mat !< input variable for mean annual air temperature
+    type(input_var_dp) :: mat_range !< input variable for mean annual air-temperature range
     type(input_var_i2) :: fdir !< input variable for flow direction
     type(input_var_i4) :: facc !< input variable for flow accumulation
     type(input_var_i4) :: geo_class !< input variable for geology class
@@ -963,6 +965,22 @@ contains
       call self%exchange%aspect%provide("Input")
     end if
 
+    ! mean annual temperature and its intra-annual range (Feigl et al. 2026 transfer functions)
+    status = self%config%input%is_set("mat_path", idx=id, errmsg=errmsg)
+    if (status == NML_OK) then
+      call self%mat%init( &
+        path=self%exchange%get_path(self%config%input%mat_path(id(1))), name=self%config%input%mat_var(id(1)), &
+        static=.true., morph_latlon=self%morph_latlon)
+      call self%exchange%mat%provide("Input")
+    end if
+    status = self%config%input%is_set("mat_range_path", idx=id, errmsg=errmsg)
+    if (status == NML_OK) then
+      call self%mat_range%init( &
+        path=self%exchange%get_path(self%config%input%mat_range_path(id(1))), &
+        name=self%config%input%mat_range_var(id(1)), static=.true., morph_latlon=self%morph_latlon)
+      call self%exchange%mat_range%provide("Input")
+    end if
+
     ! flow direction (fdir_var by default "fdir")
     status = self%config%input%is_set("fdir_path", idx=id, errmsg=errmsg)
     if (status == NML_OK) then
@@ -1266,6 +1284,24 @@ contains
         window=self%exchange%partition)
       call self%exchange%aspect%prepare_storage("Input", no_time, [self%aspect%grid%ncells])
       call self%aspect%read_static(self%exchange%aspect%data)
+    end if
+
+    ! mean annual temperature
+    if (self%mat%provided) then
+      init_grid = need_level0_land_grid(self%tgt_level0, self%exchange%level0, self%exchange%level0_land)
+      call self%mat%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid, &
+        window=self%exchange%partition)
+      call self%exchange%mat%prepare_storage("Input", no_time, [self%mat%grid%ncells])
+      call self%mat%read_static(self%exchange%mat%data)
+    end if
+
+    ! mean annual temperature range
+    if (self%mat_range%provided) then
+      init_grid = need_level0_land_grid(self%tgt_level0, self%exchange%level0, self%exchange%level0_land)
+      call self%mat_range%open_dataset(kind="dp", timestamp=ts, grid=self%exchange%level0_land, init_grid=init_grid, &
+        window=self%exchange%partition)
+      call self%exchange%mat_range%prepare_storage("Input", no_time, [self%mat_range%grid%ncells])
+      call self%mat_range%read_static(self%exchange%mat_range%data)
     end if
 
     ! flow accumulation
@@ -2042,6 +2078,8 @@ contains
     call self%dem%destroy()
     call self%slope%destroy()
     call self%aspect%destroy()
+    call self%mat%destroy()
+    call self%mat_range%destroy()
     call self%fdir%destroy()
     call self%facc%destroy()
     call self%geo_class%destroy()

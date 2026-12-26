@@ -65,6 +65,8 @@ module nml_config_input
   character(len=buf), parameter, public :: dem_var__default = "dem"
   character(len=buf), parameter, public :: slope_var__default = "slope"
   character(len=buf), parameter, public :: aspect_var__default = "aspect"
+  character(len=buf), parameter, public :: mat_var__default = "mat"
+  character(len=buf), parameter, public :: mat_range_var__default = "mat_range"
   character(len=buf), parameter, public :: fdir_var__default = "fdir"
   character(len=buf), parameter, public :: lake_spill_reference_level_var__default = "lake_spill_reference_level"
   character(len=buf), parameter, public :: lake_spill_reference_surface_area_var__default = "lake_spill_reference_surface_area"
@@ -123,6 +125,8 @@ module nml_config_input
     character(len=buf), allocatable, dimension(:) :: dem_path !< DEM input
     character(len=buf), allocatable, dimension(:) :: slope_path !< Slope input
     character(len=buf), allocatable, dimension(:) :: aspect_path !< Aspect input
+    character(len=buf), allocatable, dimension(:) :: mat_path !< Mean annual temperature input
+    character(len=buf), allocatable, dimension(:) :: mat_range_path !< Mean annual temperature range input
     character(len=buf), allocatable, dimension(:) :: fdir_path !< Flow direction input
     character(len=buf), allocatable, dimension(:) :: lake_definition_path !< Lake definition input
     character(len=buf), allocatable, dimension(:) :: facc_path !< Flow accumulation input
@@ -154,6 +158,8 @@ module nml_config_input
     character(len=buf), allocatable, dimension(:) :: dem_var !< DEM variable name
     character(len=buf), allocatable, dimension(:) :: slope_var !< Slope variable name
     character(len=buf), allocatable, dimension(:) :: aspect_var !< Aspect variable name
+    character(len=buf), allocatable, dimension(:) :: mat_var !< Mean annual temperature variable name
+    character(len=buf), allocatable, dimension(:) :: mat_range_var !< Mean annual temperature range variable name
     character(len=buf), allocatable, dimension(:) :: fdir_var !< Flow direction variable name
     character(len=buf), allocatable, dimension(:) :: lake_spill_reference_level_var !< Lake spill reference level variable name
     character(len=buf), allocatable, dimension(:) :: lake_spill_reference_surface_area_var !< Lake spill reference surface area variable name
@@ -282,6 +288,10 @@ contains
     allocate(character(len=buf) :: this%slope_path(this%n_domains))
     if (allocated(this%aspect_path)) deallocate(this%aspect_path)
     allocate(character(len=buf) :: this%aspect_path(this%n_domains))
+    if (allocated(this%mat_path)) deallocate(this%mat_path)
+    allocate(character(len=buf) :: this%mat_path(this%n_domains))
+    if (allocated(this%mat_range_path)) deallocate(this%mat_range_path)
+    allocate(character(len=buf) :: this%mat_range_path(this%n_domains))
     if (allocated(this%fdir_path)) deallocate(this%fdir_path)
     allocate(character(len=buf) :: this%fdir_path(this%n_domains))
     if (allocated(this%lake_definition_path)) deallocate(this%lake_definition_path)
@@ -344,6 +354,10 @@ contains
     allocate(character(len=buf) :: this%slope_var(this%n_domains))
     if (allocated(this%aspect_var)) deallocate(this%aspect_var)
     allocate(character(len=buf) :: this%aspect_var(this%n_domains))
+    if (allocated(this%mat_var)) deallocate(this%mat_var)
+    allocate(character(len=buf) :: this%mat_var(this%n_domains))
+    if (allocated(this%mat_range_var)) deallocate(this%mat_range_var)
+    allocate(character(len=buf) :: this%mat_range_var(this%n_domains))
     if (allocated(this%fdir_var)) deallocate(this%fdir_var)
     allocate(character(len=buf) :: this%fdir_var(this%n_domains))
     if (allocated(this%lake_spill_reference_level_var)) deallocate(this%lake_spill_reference_level_var)
@@ -403,6 +417,8 @@ contains
     this%dem_path = achar(0) ! sentinel for optional string array
     this%slope_path = achar(0) ! sentinel for optional string array
     this%aspect_path = achar(0) ! sentinel for optional string array
+    this%mat_path = achar(0) ! sentinel for optional string array
+    this%mat_range_path = achar(0) ! sentinel for optional string array
     this%fdir_path = achar(0) ! sentinel for optional string array
     this%lake_definition_path = achar(0) ! sentinel for optional string array
     this%facc_path = achar(0) ! sentinel for optional string array
@@ -438,6 +454,8 @@ contains
     this%dem_var = dem_var__default
     this%slope_var = slope_var__default
     this%aspect_var = aspect_var__default
+    this%mat_var = mat_var__default
+    this%mat_range_var = mat_range_var__default
     this%fdir_var = fdir_var__default
     this%lake_spill_reference_level_var = lake_spill_reference_level_var__default
     this%lake_spill_reference_surface_area_var = lake_spill_reference_surface_area_var__default
@@ -507,6 +525,8 @@ contains
     if (allocated(this%dem_path)) deallocate(this%dem_path)
     if (allocated(this%slope_path)) deallocate(this%slope_path)
     if (allocated(this%aspect_path)) deallocate(this%aspect_path)
+    if (allocated(this%mat_path)) deallocate(this%mat_path)
+    if (allocated(this%mat_range_path)) deallocate(this%mat_range_path)
     if (allocated(this%fdir_path)) deallocate(this%fdir_path)
     if (allocated(this%lake_definition_path)) deallocate(this%lake_definition_path)
     if (allocated(this%facc_path)) deallocate(this%facc_path)
@@ -538,6 +558,8 @@ contains
     if (allocated(this%dem_var)) deallocate(this%dem_var)
     if (allocated(this%slope_var)) deallocate(this%slope_var)
     if (allocated(this%aspect_var)) deallocate(this%aspect_var)
+    if (allocated(this%mat_var)) deallocate(this%mat_var)
+    if (allocated(this%mat_range_var)) deallocate(this%mat_range_var)
     if (allocated(this%fdir_var)) deallocate(this%fdir_var)
     if (allocated(this%lake_spill_reference_level_var)) deallocate(this%lake_spill_reference_level_var)
     if (allocated(this%lake_spill_reference_surface_area_var)) deallocate(this%lake_spill_reference_surface_area_var)
@@ -591,6 +613,8 @@ contains
     character(len=buf), allocatable, dimension(:) :: dem_path
     character(len=buf), allocatable, dimension(:) :: slope_path
     character(len=buf), allocatable, dimension(:) :: aspect_path
+    character(len=buf), allocatable, dimension(:) :: mat_path
+    character(len=buf), allocatable, dimension(:) :: mat_range_path
     character(len=buf), allocatable, dimension(:) :: fdir_path
     character(len=buf), allocatable, dimension(:) :: lake_definition_path
     character(len=buf), allocatable, dimension(:) :: facc_path
@@ -622,6 +646,8 @@ contains
     character(len=buf), allocatable, dimension(:) :: dem_var
     character(len=buf), allocatable, dimension(:) :: slope_var
     character(len=buf), allocatable, dimension(:) :: aspect_var
+    character(len=buf), allocatable, dimension(:) :: mat_var
+    character(len=buf), allocatable, dimension(:) :: mat_range_var
     character(len=buf), allocatable, dimension(:) :: fdir_var
     character(len=buf), allocatable, dimension(:) :: lake_spill_reference_level_var
     character(len=buf), allocatable, dimension(:) :: lake_spill_reference_surface_area_var
@@ -672,6 +698,8 @@ contains
       dem_path, &
       slope_path, &
       aspect_path, &
+      mat_path, &
+      mat_range_path, &
       fdir_path, &
       lake_definition_path, &
       facc_path, &
@@ -703,6 +731,8 @@ contains
       dem_var, &
       slope_var, &
       aspect_var, &
+      mat_var, &
+      mat_range_var, &
       fdir_var, &
       lake_spill_reference_level_var, &
       lake_spill_reference_surface_area_var, &
@@ -776,6 +806,10 @@ contains
     allocate(character(len=buf) :: slope_path(this%n_domains))
     if (allocated(aspect_path)) deallocate(aspect_path)
     allocate(character(len=buf) :: aspect_path(this%n_domains))
+    if (allocated(mat_path)) deallocate(mat_path)
+    allocate(character(len=buf) :: mat_path(this%n_domains))
+    if (allocated(mat_range_path)) deallocate(mat_range_path)
+    allocate(character(len=buf) :: mat_range_path(this%n_domains))
     if (allocated(fdir_path)) deallocate(fdir_path)
     allocate(character(len=buf) :: fdir_path(this%n_domains))
     if (allocated(lake_definition_path)) deallocate(lake_definition_path)
@@ -838,6 +872,10 @@ contains
     allocate(character(len=buf) :: slope_var(this%n_domains))
     if (allocated(aspect_var)) deallocate(aspect_var)
     allocate(character(len=buf) :: aspect_var(this%n_domains))
+    if (allocated(mat_var)) deallocate(mat_var)
+    allocate(character(len=buf) :: mat_var(this%n_domains))
+    if (allocated(mat_range_var)) deallocate(mat_range_var)
+    allocate(character(len=buf) :: mat_range_var(this%n_domains))
     if (allocated(fdir_var)) deallocate(fdir_var)
     allocate(character(len=buf) :: fdir_var(this%n_domains))
     if (allocated(lake_spill_reference_level_var)) deallocate(lake_spill_reference_level_var)
@@ -898,6 +936,8 @@ contains
     dem_path = this%dem_path
     slope_path = this%slope_path
     aspect_path = this%aspect_path
+    mat_path = this%mat_path
+    mat_range_path = this%mat_range_path
     fdir_path = this%fdir_path
     lake_definition_path = this%lake_definition_path
     facc_path = this%facc_path
@@ -929,6 +969,8 @@ contains
     dem_var = this%dem_var
     slope_var = this%slope_var
     aspect_var = this%aspect_var
+    mat_var = this%mat_var
+    mat_range_var = this%mat_range_var
     fdir_var = this%fdir_var
     lake_spill_reference_level_var = this%lake_spill_reference_level_var
     lake_spill_reference_surface_area_var = this%lake_spill_reference_surface_area_var
@@ -1007,6 +1049,8 @@ contains
     this%dem_path = dem_path
     this%slope_path = slope_path
     this%aspect_path = aspect_path
+    this%mat_path = mat_path
+    this%mat_range_path = mat_range_path
     this%fdir_path = fdir_path
     this%lake_definition_path = lake_definition_path
     this%facc_path = facc_path
@@ -1038,6 +1082,8 @@ contains
     this%dem_var = dem_var
     this%slope_var = slope_var
     this%aspect_var = aspect_var
+    this%mat_var = mat_var
+    this%mat_range_var = mat_range_var
     this%fdir_var = fdir_var
     this%lake_spill_reference_level_var = lake_spill_reference_level_var
     this%lake_spill_reference_surface_area_var = lake_spill_reference_surface_area_var
@@ -1089,6 +1135,8 @@ contains
     dem_path, &
     slope_path, &
     aspect_path, &
+    mat_path, &
+    mat_range_path, &
     fdir_path, &
     lake_definition_path, &
     facc_path, &
@@ -1120,6 +1168,8 @@ contains
     dem_var, &
     slope_var, &
     aspect_var, &
+    mat_var, &
+    mat_range_var, &
     fdir_var, &
     lake_spill_reference_level_var, &
     lake_spill_reference_surface_area_var, &
@@ -1167,6 +1217,8 @@ contains
     character(len=*), dimension(:), intent(in), optional :: dem_path !< DEM input
     character(len=*), dimension(:), intent(in), optional :: slope_path !< Slope input
     character(len=*), dimension(:), intent(in), optional :: aspect_path !< Aspect input
+    character(len=*), dimension(:), intent(in), optional :: mat_path !< Mean annual temperature input
+    character(len=*), dimension(:), intent(in), optional :: mat_range_path !< Mean annual temperature range input
     character(len=*), dimension(:), intent(in), optional :: fdir_path !< Flow direction input
     character(len=*), dimension(:), intent(in), optional :: lake_definition_path !< Lake definition input
     character(len=*), dimension(:), intent(in), optional :: facc_path !< Flow accumulation input
@@ -1198,6 +1250,8 @@ contains
     character(len=*), dimension(:), intent(in), optional :: dem_var !< DEM variable name
     character(len=*), dimension(:), intent(in), optional :: slope_var !< Slope variable name
     character(len=*), dimension(:), intent(in), optional :: aspect_var !< Aspect variable name
+    character(len=*), dimension(:), intent(in), optional :: mat_var !< Mean annual temperature variable name
+    character(len=*), dimension(:), intent(in), optional :: mat_range_var !< Mean annual temperature range variable name
     character(len=*), dimension(:), intent(in), optional :: fdir_var !< Flow direction variable name
     character(len=*), dimension(:), intent(in), optional :: lake_spill_reference_level_var !< Lake spill reference level variable name
     character(len=*), dimension(:), intent(in), optional :: lake_spill_reference_surface_area_var !< Lake spill reference surface area variable name
@@ -1428,6 +1482,22 @@ contains
         return
       end if
       this%aspect_path(1:size(aspect_path, 1)) = aspect_path
+    end if
+    if (present(mat_path)) then
+      if (size(mat_path, 1) > size(this%mat_path, 1)) then
+        status = NML_ERR_INVALID_INDEX
+        if (present(errmsg)) errmsg = "dimension 1 exceeds bounds for 'mat_path'"
+        return
+      end if
+      this%mat_path(1:size(mat_path, 1)) = mat_path
+    end if
+    if (present(mat_range_path)) then
+      if (size(mat_range_path, 1) > size(this%mat_range_path, 1)) then
+        status = NML_ERR_INVALID_INDEX
+        if (present(errmsg)) errmsg = "dimension 1 exceeds bounds for 'mat_range_path'"
+        return
+      end if
+      this%mat_range_path(1:size(mat_range_path, 1)) = mat_range_path
     end if
     if (present(fdir_path)) then
       if (size(fdir_path, 1) > size(this%fdir_path, 1)) then
@@ -1676,6 +1746,22 @@ contains
         return
       end if
       this%aspect_var(1:size(aspect_var, 1)) = aspect_var
+    end if
+    if (present(mat_var)) then
+      if (size(mat_var, 1) > size(this%mat_var, 1)) then
+        status = NML_ERR_INVALID_INDEX
+        if (present(errmsg)) errmsg = "dimension 1 exceeds bounds for 'mat_var'"
+        return
+      end if
+      this%mat_var(1:size(mat_var, 1)) = mat_var
+    end if
+    if (present(mat_range_var)) then
+      if (size(mat_range_var, 1) > size(this%mat_range_var, 1)) then
+        status = NML_ERR_INVALID_INDEX
+        if (present(errmsg)) errmsg = "dimension 1 exceeds bounds for 'mat_range_var'"
+        return
+      end if
+      this%mat_range_var(1:size(mat_range_var, 1)) = mat_range_var
     end if
     if (present(fdir_var)) then
       if (size(fdir_var, 1) > size(this%fdir_var, 1)) then
@@ -2166,6 +2252,32 @@ contains
       else
         if (all(this%aspect_path == achar(0))) status = NML_ERR_NOT_SET
       end if
+    case ("mat_path")
+      if (.not. allocated(this%mat_path)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_path"
+        return
+      end if
+      if (present(idx)) then
+        status = idx_check(idx, shape(this%mat_path), "mat_path", errmsg)
+        if (status /= NML_OK) return
+        if (this%mat_path(idx(1)) == achar(0)) status = NML_ERR_NOT_SET
+      else
+        if (all(this%mat_path == achar(0))) status = NML_ERR_NOT_SET
+      end if
+    case ("mat_range_path")
+      if (.not. allocated(this%mat_range_path)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_range_path"
+        return
+      end if
+      if (present(idx)) then
+        status = idx_check(idx, shape(this%mat_range_path), "mat_range_path", errmsg)
+        if (status /= NML_OK) return
+        if (this%mat_range_path(idx(1)) == achar(0)) status = NML_ERR_NOT_SET
+      else
+        if (all(this%mat_range_path == achar(0))) status = NML_ERR_NOT_SET
+      end if
     case ("fdir_path")
       if (.not. allocated(this%fdir_path)) then
         status = NML_ERR_NOT_SET
@@ -2501,6 +2613,26 @@ contains
       end if
       if (present(idx)) then
         status = idx_check(idx, shape(this%aspect_var), "aspect_var", errmsg)
+        if (status /= NML_OK) return
+      end if
+    case ("mat_var")
+      if (.not. allocated(this%mat_var)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_var"
+        return
+      end if
+      if (present(idx)) then
+        status = idx_check(idx, shape(this%mat_var), "mat_var", errmsg)
+        if (status /= NML_OK) return
+      end if
+    case ("mat_range_var")
+      if (.not. allocated(this%mat_range_var)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_range_var"
+        return
+      end if
+      if (present(idx)) then
+        status = idx_check(idx, shape(this%mat_range_var), "mat_range_var", errmsg)
         if (status /= NML_OK) return
       end if
     case ("fdir_var")
@@ -3070,6 +3202,36 @@ contains
           mask(idx__1) = .true.
         end if
       end do
+    case ("mat_path")
+      if (.not. allocated(this%mat_path)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_path"
+        return
+      end if
+      allocate(mask( &
+        size(this%mat_path, 1)))
+      do idx__1 = 1, size(this%mat_path, 1)
+        if (this%mat_path(idx__1) == achar(0)) then
+          mask(idx__1) = .false.
+        else
+          mask(idx__1) = .true.
+        end if
+      end do
+    case ("mat_range_path")
+      if (.not. allocated(this%mat_range_path)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_range_path"
+        return
+      end if
+      allocate(mask( &
+        size(this%mat_range_path, 1)))
+      do idx__1 = 1, size(this%mat_range_path, 1)
+        if (this%mat_range_path(idx__1) == achar(0)) then
+          mask(idx__1) = .false.
+        else
+          mask(idx__1) = .true.
+        end if
+      end do
     case ("fdir_path")
       if (.not. allocated(this%fdir_path)) then
         status = NML_ERR_NOT_SET
@@ -3402,6 +3564,24 @@ contains
       end if
       allocate(mask( &
         size(this%aspect_var, 1)))
+      mask = .true.
+    case ("mat_var")
+      if (.not. allocated(this%mat_var)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_var"
+        return
+      end if
+      allocate(mask( &
+        size(this%mat_var, 1)))
+      mask = .true.
+    case ("mat_range_var")
+      if (.not. allocated(this%mat_range_var)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_range_var"
+        return
+      end if
+      allocate(mask( &
+        size(this%mat_range_var, 1)))
       mask = .true.
     case ("fdir_var")
       if (.not. allocated(this%fdir_var)) then
@@ -4121,6 +4301,50 @@ contains
           return
         end if
       end do
+    case ("mat_path")
+      if (size(filled) /= 1) then
+        status = NML_ERR_INVALID_INDEX
+        if (present(errmsg)) errmsg = "shape rank mismatch for 'mat_path'"
+        return
+      end if
+      if (.not. allocated(this%mat_path)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_path"
+        return
+      end if
+      do idx__1 = 1, size(this%mat_path, 1)
+        if (this%mat_path(idx__1) == achar(0)) cycle
+        if (idx__1 > filled(1)) filled(1) = idx__1
+      end do
+      do idx__1 = 1, filled(1)
+        if (this%mat_path(idx__1) == achar(0)) then
+          status = NML_ERR_PARTLY_SET
+          if (present(errmsg)) errmsg = "array partly set: mat_path"
+          return
+        end if
+      end do
+    case ("mat_range_path")
+      if (size(filled) /= 1) then
+        status = NML_ERR_INVALID_INDEX
+        if (present(errmsg)) errmsg = "shape rank mismatch for 'mat_range_path'"
+        return
+      end if
+      if (.not. allocated(this%mat_range_path)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_range_path"
+        return
+      end if
+      do idx__1 = 1, size(this%mat_range_path, 1)
+        if (this%mat_range_path(idx__1) == achar(0)) cycle
+        if (idx__1 > filled(1)) filled(1) = idx__1
+      end do
+      do idx__1 = 1, filled(1)
+        if (this%mat_range_path(idx__1) == achar(0)) then
+          status = NML_ERR_PARTLY_SET
+          if (present(errmsg)) errmsg = "array partly set: mat_range_path"
+          return
+        end if
+      end do
     case ("fdir_path")
       if (size(filled) /= 1) then
         status = NML_ERR_INVALID_INDEX
@@ -4583,6 +4807,30 @@ contains
         return
       end if
       filled(1) = size(this%aspect_var, 1)
+    case ("mat_var")
+      if (size(filled) /= 1) then
+        status = NML_ERR_INVALID_INDEX
+        if (present(errmsg)) errmsg = "shape rank mismatch for 'mat_var'"
+        return
+      end if
+      if (.not. allocated(this%mat_var)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_var"
+        return
+      end if
+      filled(1) = size(this%mat_var, 1)
+    case ("mat_range_var")
+      if (size(filled) /= 1) then
+        status = NML_ERR_INVALID_INDEX
+        if (present(errmsg)) errmsg = "shape rank mismatch for 'mat_range_var'"
+        return
+      end if
+      if (.not. allocated(this%mat_range_var)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: mat_range_var"
+        return
+      end if
+      filled(1) = size(this%mat_range_var, 1)
     case ("fdir_var")
       if (size(filled) /= 1) then
         status = NML_ERR_INVALID_INDEX

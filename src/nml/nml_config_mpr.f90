@@ -45,12 +45,14 @@ module nml_config_mpr
   integer(i4), parameter, public :: soil_depth__default = 0_i4
   character(len=buf), parameter, public :: land_cover_var__default = "land_cover"
   character(len=buf), parameter, public :: lai_var__default = "lai"
+  integer(i4), parameter, public :: transfer_function_set__default = 0_i4
   logical, parameter, public :: read_restart__default = .false.
   logical, parameter, public :: write_restart__default = .false.
 
   ! enum values
   integer(i4), parameter, public :: soil_db_mode__enum_values(2) = [0_i4, 1_i4]
   integer(i4), parameter, public :: lai_time_step__enum_values(5) = [-3_i4, -2_i4, -1_i4, 0_i4, 1_i4]
+  integer(i4), parameter, public :: transfer_function_set__enum_values(2) = [0_i4, 1_i4]
 
   ! bounds values
   integer(i4), parameter, public :: n_layers__min = 1_i4
@@ -72,6 +74,7 @@ module nml_config_mpr
     integer(i4), allocatable, dimension(:) :: lai_time_step !< LAI time step
     character(len=buf), allocatable, dimension(:) :: lai_path !< LAI path
     character(len=buf), allocatable, dimension(:) :: lai_var !< LAI variable
+    integer(i4), allocatable, dimension(:) :: transfer_function_set !< Transfer-function set
     logical, allocatable, dimension(:) :: read_restart !< Read restart
     character(len=buf), allocatable, dimension(:) :: restart_input_path !< Restart input path
     logical, allocatable, dimension(:) :: write_restart !< Write restart
@@ -125,6 +128,22 @@ contains
     in_enum = any(val == lai_time_step__enum_values)
   end function lai_time_step__in_enum
 
+  !> \brief Check whether a value is part of an enum
+  elemental logical function transfer_function_set__in_enum(val, allow_missing) result(in_enum)
+    integer(i4), intent(in) :: val !< value to check
+    logical, intent(in), optional :: allow_missing !< allow sentinel values as valid
+
+    if (present(allow_missing)) then
+      if (allow_missing) then
+        if (val == -huge(val)) then
+          in_enum = .true.
+          return
+        end if
+      end if
+    end if
+    in_enum = any(val == transfer_function_set__enum_values)
+  end function transfer_function_set__in_enum
+
   !> \brief Check whether a value is within bounds
   elemental logical function n_layers__in_bounds(val, allow_missing) result(in_bounds)
     integer(i4), intent(in) :: val !< value to check
@@ -173,6 +192,8 @@ contains
     allocate(character(len=buf) :: this%lai_path(this%n_domains))
     if (allocated(this%lai_var)) deallocate(this%lai_var)
     allocate(character(len=buf) :: this%lai_var(this%n_domains))
+    if (allocated(this%transfer_function_set)) deallocate(this%transfer_function_set)
+    allocate(this%transfer_function_set(this%n_domains))
     if (allocated(this%read_restart)) deallocate(this%read_restart)
     allocate(this%read_restart(this%n_domains))
     if (allocated(this%restart_input_path)) deallocate(this%restart_input_path)
@@ -196,6 +217,7 @@ contains
     this%soil_depth = soil_depth__default
     this%land_cover_var = land_cover_var__default
     this%lai_var = lai_var__default
+    this%transfer_function_set = transfer_function_set__default
     this%read_restart = read_restart__default
     this%write_restart = write_restart__default
   end function nml_config_mpr_init
@@ -248,6 +270,7 @@ contains
     if (allocated(this%lai_time_step)) deallocate(this%lai_time_step)
     if (allocated(this%lai_path)) deallocate(this%lai_path)
     if (allocated(this%lai_var)) deallocate(this%lai_var)
+    if (allocated(this%transfer_function_set)) deallocate(this%transfer_function_set)
     if (allocated(this%read_restart)) deallocate(this%read_restart)
     if (allocated(this%restart_input_path)) deallocate(this%restart_input_path)
     if (allocated(this%write_restart)) deallocate(this%write_restart)
@@ -272,6 +295,7 @@ contains
     integer(i4), allocatable, dimension(:) :: lai_time_step
     character(len=buf), allocatable, dimension(:) :: lai_path
     character(len=buf), allocatable, dimension(:) :: lai_var
+    integer(i4), allocatable, dimension(:) :: transfer_function_set
     logical, allocatable, dimension(:) :: read_restart
     character(len=buf), allocatable, dimension(:) :: restart_input_path
     logical, allocatable, dimension(:) :: write_restart
@@ -293,6 +317,7 @@ contains
       lai_time_step, &
       lai_path, &
       lai_var, &
+      transfer_function_set, &
       read_restart, &
       restart_input_path, &
       write_restart, &
@@ -321,6 +346,8 @@ contains
     allocate(character(len=buf) :: lai_path(this%n_domains))
     if (allocated(lai_var)) deallocate(lai_var)
     allocate(character(len=buf) :: lai_var(this%n_domains))
+    if (allocated(transfer_function_set)) deallocate(transfer_function_set)
+    allocate(transfer_function_set(this%n_domains))
     if (allocated(read_restart)) deallocate(read_restart)
     allocate(read_restart(this%n_domains))
     if (allocated(restart_input_path)) deallocate(restart_input_path)
@@ -339,6 +366,7 @@ contains
     lai_time_step = this%lai_time_step
     lai_path = this%lai_path
     lai_var = this%lai_var
+    transfer_function_set = this%transfer_function_set
     read_restart = this%read_restart
     restart_input_path = this%restart_input_path
     write_restart = this%write_restart
@@ -388,6 +416,7 @@ contains
     this%lai_time_step = lai_time_step
     this%lai_path = lai_path
     this%lai_var = lai_var
+    this%transfer_function_set = transfer_function_set
     this%read_restart = read_restart
     this%restart_input_path = restart_input_path
     this%write_restart = write_restart
@@ -410,6 +439,7 @@ contains
     lai_time_step, &
     lai_path, &
     lai_var, &
+    transfer_function_set, &
     read_restart, &
     restart_input_path, &
     write_restart, &
@@ -428,6 +458,7 @@ contains
     integer(i4), dimension(:), intent(in), optional :: lai_time_step !< LAI time step
     character(len=*), dimension(:), intent(in), optional :: lai_path !< LAI path
     character(len=*), dimension(:), intent(in), optional :: lai_var !< LAI variable
+    integer(i4), dimension(:), intent(in), optional :: transfer_function_set !< Transfer-function set
     logical, dimension(:), intent(in), optional :: read_restart !< Read restart
     character(len=*), dimension(:), intent(in), optional :: restart_input_path !< Restart input path
     logical, dimension(:), intent(in), optional :: write_restart !< Write restart
@@ -522,6 +553,14 @@ contains
         return
       end if
       this%lai_var(1:size(lai_var, 1)) = lai_var
+    end if
+    if (present(transfer_function_set)) then
+      if (size(transfer_function_set, 1) > size(this%transfer_function_set, 1)) then
+        status = NML_ERR_INVALID_INDEX
+        if (present(errmsg)) errmsg = "dimension 1 exceeds bounds for 'transfer_function_set'"
+        return
+      end if
+      this%transfer_function_set(1:size(transfer_function_set, 1)) = transfer_function_set
     end if
     if (present(read_restart)) then
       if (size(read_restart, 1) > size(this%read_restart, 1)) then
@@ -693,6 +732,16 @@ contains
       end if
       if (present(idx)) then
         status = idx_check(idx, shape(this%lai_var), "lai_var", errmsg)
+        if (status /= NML_OK) return
+      end if
+    case ("transfer_function_set")
+      if (.not. allocated(this%transfer_function_set)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: transfer_function_set"
+        return
+      end if
+      if (present(idx)) then
+        status = idx_check(idx, shape(this%transfer_function_set), "transfer_function_set", errmsg)
         if (status /= NML_OK) return
       end if
     case ("read_restart")
@@ -886,6 +935,15 @@ contains
       allocate(mask( &
         size(this%lai_var, 1)))
       mask = .true.
+    case ("transfer_function_set")
+      if (.not. allocated(this%transfer_function_set)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: transfer_function_set"
+        return
+      end if
+      allocate(mask( &
+        size(this%transfer_function_set, 1)))
+      mask = .true.
     case ("read_restart")
       if (.not. allocated(this%read_restart)) then
         status = NML_ERR_NOT_SET
@@ -994,6 +1052,9 @@ contains
     case ("lai_var")
       status = NML_ERR_INVALID_INDEX
       if (present(errmsg)) errmsg = "mask rank mismatch for 'lai_var'"
+    case ("transfer_function_set")
+      status = NML_ERR_INVALID_INDEX
+      if (present(errmsg)) errmsg = "mask rank mismatch for 'transfer_function_set'"
     case ("read_restart")
       status = NML_ERR_INVALID_INDEX
       if (present(errmsg)) errmsg = "mask rank mismatch for 'read_restart'"
@@ -1211,6 +1272,18 @@ contains
         return
       end if
       filled(1) = size(this%lai_var, 1)
+    case ("transfer_function_set")
+      if (size(filled) /= 1) then
+        status = NML_ERR_INVALID_INDEX
+        if (present(errmsg)) errmsg = "shape rank mismatch for 'transfer_function_set'"
+        return
+      end if
+      if (.not. allocated(this%transfer_function_set)) then
+        status = NML_ERR_NOT_SET
+        if (present(errmsg)) errmsg = "array storage unavailable: transfer_function_set"
+        return
+      end if
+      filled(1) = size(this%transfer_function_set, 1)
     case ("read_restart")
       if (size(filled) /= 1) then
         status = NML_ERR_INVALID_INDEX
@@ -1311,6 +1384,13 @@ contains
     if (.not. all(lai_time_step__in_enum(this%lai_time_step, allow_missing=.true.))) then
       status = NML_ERR_ENUM
       if (present(errmsg)) errmsg = "enum constraint failed: lai_time_step"
+      return
+    end if
+    end if
+    if (allocated(this%transfer_function_set)) then
+    if (.not. all(transfer_function_set__in_enum(this%transfer_function_set, allow_missing=.true.))) then
+      status = NML_ERR_ENUM
+      if (present(errmsg)) errmsg = "enum constraint failed: transfer_function_set"
       return
     end if
     end if

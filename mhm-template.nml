@@ -186,6 +186,10 @@
   slope_path(:) = ""
   ! Aspect input
   aspect_path(:) = ""
+  ! Mean annual temperature input
+  mat_path(:) = ""
+  ! Mean annual temperature range input
+  mat_range_path(:) = ""
   ! Flow direction input
   fdir_path(:) = ""
   ! Lake definition input
@@ -248,6 +252,10 @@
   slope_var(:) = "slope"
   ! Aspect variable name
   aspect_var(:) = "aspect"
+  ! Mean annual temperature variable name
+  mat_var(:) = "mat"
+  ! Mean annual temperature range variable name
+  mat_range_var(:) = "mat_range"
   ! Flow direction variable name
   fdir_var(:) = "fdir"
   ! Lake spill reference level variable name
@@ -456,6 +464,8 @@
   lai_path(:) = ""
   ! LAI variable
   lai_var(:) = "lai"
+  ! Transfer-function set
+  transfer_function_set(:) = 0
   ! Read restart
   read_restart(:) = .false.
   ! Restart input path

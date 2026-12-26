@@ -227,6 +227,28 @@ properties:
       x-fortran-len: buf
     x-fortran-shape: n_domains
     title: Aspect input
+  mat_path:
+    type: array
+    items:
+      type: string
+      format: file-path
+      x-fortran-len: buf
+    x-fortran-shape: n_domains
+    title: Mean annual temperature input
+    description: |-
+      Static level-0 mean annual air temperature [degC]. Required only by
+      `config_mpr%transfer_function_set = 1` (Feigl et al. 2026).
+  mat_range_path:
+    type: array
+    items:
+      type: string
+      format: file-path
+      x-fortran-len: buf
+    x-fortran-shape: n_domains
+    title: Mean annual temperature range input
+    description: |-
+      Static level-0 mean intra-annual range of monthly mean air temperature
+      [degC]. Required only by `config_mpr%transfer_function_set = 1`.
   fdir_path:
     type: array
     items:
@@ -476,6 +498,22 @@ properties:
       default: aspect
     x-fortran-shape: n_domains
     title: Aspect variable name
+  mat_var:
+    type: array
+    items:
+      type: string
+      x-fortran-len: buf
+      default: mat
+    x-fortran-shape: n_domains
+    title: Mean annual temperature variable name
+  mat_range_var:
+    type: array
+    items:
+      type: string
+      x-fortran-len: buf
+      default: mat_range
+    x-fortran-shape: n_domains
+    title: Mean annual temperature range variable name
   fdir_var:
     type: array
     items:

@@ -114,6 +114,26 @@ properties:
     x-fortran-shape: n_domains
     title: LAI variable
     description: LAI variable name in the gridded NetCDF dataset.
+  transfer_function_set:
+    type: array
+    items:
+      type: integer
+      x-fortran-kind: i4
+      enum: [0, 1]
+      default: 0
+    x-fortran-shape: n_domains
+    title: Transfer-function set
+    description: |-
+      Selects the transfer functions for soil hydraulic parameters, root
+      fractions and maximum canopy interception.
+      - 0: default mHM transfer functions with their registered coefficients.
+      - 1: fixed AI-generated transfer functions of Feigl et al. (2026,
+        Nature Water, doi:10.1038/s44221-026-00583-3) for saturated hydraulic
+        conductivity, saturated water content, field capacity, forest and
+        pervious root fractions and maximum canopy interception. Requires
+        soil-moisture case 1 or 2, no neutron process, and Input `dem`,
+        `slope`, `mat` and `mat_range`. All other parameters keep their
+        default transfer functions and registered values.
   read_restart:
     type: array
     items:
