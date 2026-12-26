@@ -54,6 +54,7 @@ module mo_mpr_helpers
   use mo_mpr_neutrons, only: mpr_neutrons
   use mo_mpr_pet, only: pet_correctbyASP
   use mo_mpr_smhorizons, only: mpr_SMhorizons
+  use mo_mpr_feigl2026, only: mpr_feigl_soil
   use mo_mpr_soilmoist, only: mpr_sm
   use mo_soil_database, only: read_soil_LUT, generate_soil_database, soil_database_t
   use mo_string_utils, only: n2s => num2str
@@ -349,7 +350,8 @@ contains
   !> \brief Regionalize soil and optional neutron fields from process-specific parameter blocks.
   subroutine mpr_helper_soil_moisture(db, soil_case, neutron_case, param, land_cover_l0, soil_id_l0, upscaler, &
       thresh_jarvis_l1, sm_exponent_l1, sm_saturation_l1, sm_field_capacity_l1, wilting_point_l1, f_roots_l1, &
-      sm_deficit_fc_l0, ks_var_h_l0, ks_var_v_l0, bulk_density_l1, lattice_water_l1, cosmic_l3_l1, neutron_param)
+      sm_deficit_fc_l0, ks_var_h_l0, ks_var_v_l0, bulk_density_l1, lattice_water_l1, cosmic_l3_l1, neutron_param, &
+      dem_l0, slope_degree_l0, mat_l0, mat_range_l0, lai_mean_l0)
     type(soil_database_t), intent(in) :: db !< Owning domain soil database.
     integer(i4), intent(in) :: soil_case !< Selected soil-moisture process case.
     integer(i4), intent(in) :: neutron_case !< Disabled, Desilets, or COSMIC selection.
@@ -370,6 +372,11 @@ contains
     real(dp), dimension(:, :), intent(out), optional :: lattice_water_l1 !< Coarse-cell lattice water field.
     real(dp), dimension(:, :), intent(out), optional :: cosmic_l3_l1 !< Coarse-cell cosmic l3 field.
     real(dp), dimension(:), intent(in), optional :: neutron_param !< Selected neutron parameter block, when active.
+    real(dp), dimension(:), intent(in), optional :: dem_l0 !< Packed elevation [m]; selects the Feigl et al. (2026) set.
+    real(dp), dimension(:), intent(in), optional :: slope_degree_l0 !< Packed slope [degree] for the Feigl set.
+    real(dp), dimension(:), intent(in), optional :: mat_l0 !< Packed mean annual air temperature [degC] for the Feigl set.
+    real(dp), dimension(:), intent(in), optional :: mat_range_l0 !< Packed mean annual temperature range [degC] for the Feigl set.
+    real(dp), dimension(:), intent(in), optional :: lai_mean_l0 !< Packed temporal mean LAI [-] for the Feigl set.
     integer(i4) :: n_root_params
     integer(i4) :: msoil
     integer(i4) :: m_lc
@@ -388,6 +395,9 @@ contains
     real(dp), allocatable :: COSMIC_L3_till(:, :, :)
     real(dp), allocatable :: latWat(:, :)
     real(dp), allocatable :: COSMIC_L3(:, :)
+    real(dp), allocatable :: pw_ratio_till(:, :, :)
+    real(dp), allocatable :: pw_ratio(:, :)
+    logical :: use_feigl
 
     if (.not.allocated(db%is_present)) then
       log_fatal(*) "MPR: soil database not initialized before soil-moisture generation."
@@ -462,6 +472,23 @@ contains
       end if
     end if
 
+    use_feigl = present(dem_l0)
+    if (use_feigl) then
+      if (.not.(present(slope_degree_l0) .and. present(mat_l0) .and. present(mat_range_l0) .and. present(lai_mean_l0))) then
+        log_fatal(*) "MPR: the Feigl et al. (2026) soil transfer functions require dem, slope, mat, mat_range and LAI."
+        error stop 1
+      end if
+      if (soil_case > 2_i4 .or. neutron_case /= 0_i4) then
+        log_fatal(*) "MPR: the Feigl et al. (2026) soil transfer functions support soil-moisture cases 1 and 2 without neutrons."
+        error stop 1
+      end if
+      if (size(dem_l0) /= n_cells0 .or. size(slope_degree_l0) /= n_cells0 .or. size(mat_l0) /= n_cells0 &
+          .or. size(mat_range_l0) /= n_cells0 .or. size(lai_mean_l0) /= n_cells0) then
+        log_fatal(*) "MPR: Feigl et al. (2026) predictors must match the packed L0 size."
+        error stop 1
+      end if
+    end if
+
     if (any(land_cover_l0 < 1_i4) .or. any(land_cover_l0 > nLCover_class)) then
       log_fatal(*) "MPR: soil regionalization requires land-cover classes 1 through 3."
       error stop 1
@@ -515,6 +542,22 @@ contains
         neutron_param, &
         db%is_present, db%nHorizons, db%nTillHorizons, land_cover_l0, &
         db%clay, db%DbM, bulk_density_soil, COSMIC_L3_till, latWat_till, COSMIC_L3, latWat)
+    end if
+
+    if (use_feigl) then
+      ! Keep the default van Genuchten wilting-point ratio and apply it to the new saturation.
+      allocate(pw_ratio_till(msoil, mtill, m_lc), pw_ratio(msoil, m_hor))
+      pw_ratio_till = 0.0_dp
+      pw_ratio = 0.0_dp
+      where (thetaS_till > 0.0_dp) pw_ratio_till = thetaPW_till / thetaS_till
+      where (thetaS > 0.0_dp) pw_ratio = thetaPW / thetaS
+      call mpr_feigl_soil(db, bulk_density_soil, pw_ratio_till, pw_ratio, &
+        merge(minval(db%nTillHorizons), 0_i4, db%mode == 0_i4), param(14), param(16), &
+        land_cover_l0, soil_id_l0, dem_l0, slope_degree_l0, mat_l0, mat_range_l0, lai_mean_l0, upscaler, &
+        sm_exponent_l1, sm_saturation_l1, sm_field_capacity_l1, wilting_point_l1, f_roots_l1, &
+        ks_var_h_l0, ks_var_v_l0, sm_deficit_fc_l0)
+      deallocate(pw_ratio_till, pw_ratio)
+      return
     end if
 
     call mpr_SMhorizons(param(13:12+n_root_params), soil_case, upscaler, &

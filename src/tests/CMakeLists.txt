@@ -144,6 +144,16 @@ add_executable(test_mpr_multidomain_soil test_mpr_multidomain_soil.f90)
 target_link_libraries(test_mpr_multidomain_soil PRIVATE ${LIB_NAME})
 add_test(NAME test_mpr_multidomain_soil COMMAND test_mpr_multidomain_soil)
 
+add_executable(test_mpr_feigl2026 test_mpr_feigl2026.f90)
+target_link_libraries(test_mpr_feigl2026 PRIVATE ${LIB_NAME})
+add_test(NAME test_mpr_feigl2026 COMMAND test_mpr_feigl2026)
+if(TARGET mhm)
+  add_test(NAME test_mpr_feigl2026_run COMMAND ${CMAKE_COMMAND}
+    -DTEST_EXECUTABLE=$<TARGET_FILE:mhm>
+    -DRUN_DIRECTORY=${CMAKE_CURRENT_BINARY_DIR}/runs/test_mpr_feigl2026_run
+    -P ${CMAKE_CURRENT_SOURCE_DIR}/run_mpr_feigl2026.cmake)
+endif()
+
 add_executable(test_bulk_components test_bulk_components.f90)
 target_link_libraries(test_bulk_components PRIVATE ${LIB_NAME})
 add_test(NAME test_bulk_components COMMAND test_bulk_components)

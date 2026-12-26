@@ -38,6 +38,8 @@ Variable name entries define the NetCDF variable names to read.
 | [dem_path](#dem_path) | string array | no | no | DEM input |
 | [slope_path](#slope_path) | string array | no | no | Slope input |
 | [aspect_path](#aspect_path) | string array | no | no | Aspect input |
+| [mat_path](#mat_path) | string array | no | no | Mean annual temperature input |
+| [mat_range_path](#mat_range_path) | string array | no | no | Mean annual temperature range input |
 | [fdir_path](#fdir_path) | string array | no | no | Flow direction input |
 | [lake_definition_path](#lake_definition_path) | string array | no | no | Lake definition input |
 | [facc_path](#facc_path) | string array | no | no | Flow accumulation input |
@@ -69,6 +71,8 @@ Variable name entries define the NetCDF variable names to read.
 | [dem_var](#dem_var) | string array | no | no | DEM variable name |
 | [slope_var](#slope_var) | string array | no | no | Slope variable name |
 | [aspect_var](#aspect_var) | string array | no | no | Aspect variable name |
+| [mat_var](#mat_var) | string array | no | no | Mean annual temperature variable name |
+| [mat_range_var](#mat_range_var) | string array | no | no | Mean annual temperature range variable name |
 | [fdir_var](#fdir_var) | string array | no | no | Flow direction variable name |
 | [lake_spill_reference_level_var](#lake_spill_reference_level_var) | string array | no | no | Lake spill reference level variable name |
 | [lake_spill_reference_surface_area_var](#lake_spill_reference_surface_area_var) | string array | no | no | Lake spill reference surface area variable name |
@@ -356,6 +360,32 @@ Summary:
 ### aspect_path
 
 Aspect input `aspect_path`
+
+Summary:
+- Type: `character(len=buf), dimension(n_domains)`
+- Item format: `file-path`
+- Declared required: no
+- Input required: no
+
+### mat_path
+
+Mean annual temperature input `mat_path`
+
+Static level-0 mean annual air temperature [degC]. Required only by
+`config_mpr%transfer_function_set = 1` (Feigl et al. 2026).
+
+Summary:
+- Type: `character(len=buf), dimension(n_domains)`
+- Item format: `file-path`
+- Declared required: no
+- Input required: no
+
+### mat_range_path
+
+Mean annual temperature range input `mat_range_path`
+
+Static level-0 mean intra-annual range of monthly mean air temperature
+[degC]. Required only by `config_mpr%transfer_function_set = 1`.
 
 Summary:
 - Type: `character(len=buf), dimension(n_domains)`
@@ -675,6 +705,26 @@ Summary:
 - Input required: no
 - Default: `"aspect"`
 
+### mat_var
+
+Mean annual temperature variable name `mat_var`
+
+Summary:
+- Type: `character(len=buf), dimension(n_domains)`
+- Declared required: no
+- Input required: no
+- Default: `"mat"`
+
+### mat_range_var
+
+Mean annual temperature range variable name `mat_range_var`
+
+Summary:
+- Type: `character(len=buf), dimension(n_domains)`
+- Declared required: no
+- Input required: no
+- Default: `"mat_range"`
+
 ### fdir_var
 
 Flow direction variable name `fdir_var`
@@ -883,6 +933,8 @@ Summary:
   dem_path(:) = ""
   slope_path(:) = ""
   aspect_path(:) = ""
+  mat_path(:) = ""
+  mat_range_path(:) = ""
   fdir_path(:) = ""
   lake_definition_path(:) = ""
   facc_path(:) = ""
@@ -914,6 +966,8 @@ Summary:
   dem_var(:) = "dem"
   slope_var(:) = "slope"
   aspect_var(:) = "aspect"
+  mat_var(:) = "mat"
+  mat_range_var(:) = "mat_range"
   fdir_var(:) = "fdir"
   lake_spill_reference_level_var(:) = "lake_spill_reference_level"
   lake_spill_reference_surface_area_var(:) = "lake_spill_reference_surface_area"

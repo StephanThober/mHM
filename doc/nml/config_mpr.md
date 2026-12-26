@@ -20,6 +20,7 @@ Configuration for the multiscale parameter regionalization in mHM.
 | [lai_time_step](#lai_time_step) | integer array | no | no | LAI time step |
 | [lai_path](#lai_path) | string array | no | no | LAI path |
 | [lai_var](#lai_var) | string array | no | no | LAI variable |
+| [transfer_function_set](#transfer_function_set) | integer array | no | no | Transfer-function set |
 | [read_restart](#read_restart) | logical array | no | no | Read restart |
 | [restart_input_path](#restart_input_path) | string array | no | no | Restart input path |
 | [write_restart](#write_restart) | logical array | no | no | Write restart |
@@ -165,6 +166,28 @@ Summary:
 - Input required: no
 - Default: `"lai"`
 
+### transfer_function_set
+
+Transfer-function set `transfer_function_set`
+
+Selects the transfer functions for soil hydraulic parameters, root
+fractions and maximum canopy interception.
+- 0: default mHM transfer functions with their registered coefficients.
+- 1: fixed AI-generated transfer functions of Feigl et al. (2026,
+  Nature Water, doi:10.1038/s44221-026-00583-3) for saturated hydraulic
+  conductivity, saturated water content, field capacity, forest and
+  pervious root fractions and maximum canopy interception. Requires
+  soil-moisture case 1 or 2, no neutron process, and Input `dem`,
+  `slope`, `mat` and `mat_range`. All other parameters keep their
+  default transfer functions and registered values.
+
+Summary:
+- Type: `integer(i4), dimension(n_domains)`
+- Declared required: no
+- Input required: no
+- Default: `0`
+- Allowed values: `0`, `1`
+
 ### read_restart
 
 Read restart `read_restart`
@@ -221,6 +244,7 @@ Summary:
   lai_time_step(:) = -3
   lai_path(:) = ""
   lai_var(:) = "lai"
+  transfer_function_set(:) = 0
   read_restart(:) = .false.
   restart_input_path(:) = "mpr_restart_in.nc"
   write_restart(:) = .false.

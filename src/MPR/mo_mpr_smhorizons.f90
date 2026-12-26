@@ -20,6 +20,7 @@ module mo_mpr_SMhorizons
   implicit none
 
   public :: mpr_SMhorizons
+  public :: mpr_constrain_soil_horizons
 
   private
 
@@ -132,8 +133,6 @@ contains
     real(dp) :: dpth_f
 
     real(dp) :: dpth_t
-
-    real(dp) :: fTotRoots
 
     ! beta 0
     real(dp), dimension(size(LCOVER0, 1)) :: beta0
@@ -582,6 +581,18 @@ contains
       call error_message('***ERROR: iFlag_soilDB option given does not exist. Only 0 and 1 is taken at the moment.')
     END SELECT
 
+    call mpr_constrain_soil_horizons(L1_SMs, L1_FC, L1_PW, L1_fRoots)
+  end subroutine mpr_SMhorizons
+
+  !> \brief Apply the level-1 storage ordering bounds and normalize root fractions per coarse cell.
+  subroutine mpr_constrain_soil_horizons(L1_SMs, L1_FC, L1_PW, L1_fRoots)
+    real(dp), intent(inout) :: L1_SMs(:, :) !< Coarse-cell saturation storage [mm].
+    real(dp), intent(inout) :: L1_FC(:, :) !< Coarse-cell field capacity [mm].
+    real(dp), intent(inout) :: L1_PW(:, :) !< Coarse-cell permanent wilting point [mm].
+    real(dp), intent(inout) :: L1_fRoots(:, :) !< Coarse-cell root fractions, normalized on return.
+    integer(i4) :: h, k
+    real(dp) :: fTotRoots
+
     ! Preserve the physical bounds and per-cell root summation order; each thread owns one coarse cell.
     !$omp parallel do default(shared) private(h,fTotRoots) schedule(static)
     do k = 1_i4, size(L1_fRoots, 1)
@@ -600,7 +611,7 @@ contains
       end if
     end do
     !$omp end parallel do
-  end subroutine mpr_SMhorizons
+  end subroutine mpr_constrain_soil_horizons
 
   !> \brief Validate fine-cell L3 before the harmonic mean can divide by it.
   subroutine validate_cosmic_l3(values)
