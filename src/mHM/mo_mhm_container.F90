@@ -40,7 +40,7 @@ module mo_mhm_container
   use mo_netcdf_utils, only: add_var
   use mo_runoff, only: L1_total_runoff, runoff_sat_zone, runoff_unsat_zone
   use mo_snow_accum_melt, only: snow_accum_melt
-  use mo_soil_moisture, only: soil_moisture_direct_runoff, soil_moisture_pervious
+  use mo_soil_moisture, only: soil_moisture_direct_runoff, soil_moisture_pervious, soil_moisture_pervious_feddes_packed
   use mo_kind, only: i4, i8, dp
   use mo_constants, only: YearMonths
   use mo_common_constants, only: P1_InitStateFluxes, soilHorizonsVarName
@@ -94,6 +94,7 @@ module mo_mhm_container
     real(dp), allocatable :: moisture(:, :) !< soil moisture by horizon
     real(dp), allocatable :: infiltration(:, :) !< infiltration intensity by horizon
     real(dp), allocatable :: aet(:, :) !< actual ET by soil horizon
+    real(dp), allocatable :: aet_sum(:) !< scratch: running positive soil AET of upper horizons (Feddes case 1)
   end type mhm_soil_state_t
 
   !> \class   mhm_runoff_state_t
@@ -611,6 +612,10 @@ contains
         allocate(self%output_work%layers(self%exchange%level1_land%ncells, self%exchange%n_layers))
       end if
     end if
+
+    ! Feddes case 1 carries the positive upper-horizon soil AET per cell across the horizon loop.
+    call allocate_1d(self%soil%aet_sum, int(self%exchange%level1_land%ncells, i4), &
+      self%exchange%config%processes%soil_moisture == 1_i4)
 
     call self%neutrons%geometry%destroy()
     n_layers = self%exchange%n_layers
@@ -1199,6 +1204,16 @@ contains
       error stop 1
     end if
 
+    if (soil_case == 1_i4) then
+      ! Horizon-outer packed kernel; all team threads call it and share cells per horizon.
+      call soil_moisture_pervious_feddes_packed(self%exchange%pet%data, self%exchange%sm_saturation%data, &
+        self%exchange%f_roots%data, self%exchange%sm_field_capacity%data, self%exchange%wilting_point%data, &
+        self%exchange%sm_exponent%data, self%exchange%aet_canopy%data, self%exchange%pre_eff%data, &
+        self%exchange%infiltration%data, self%exchange%soil_moisture%data, self%exchange%aet_soil%data, &
+        self%soil%aet_sum)
+      return
+    end if
+
     !$omp do schedule(static)
     do k = 1_i4, size(self%exchange%soil_moisture%data, 1)
       jarvis_thresh = 0.0_dp
@@ -1751,6 +1766,7 @@ contains
     if (allocated(self%soil%moisture)) deallocate(self%soil%moisture)
     if (allocated(self%soil%infiltration)) deallocate(self%soil%infiltration)
     if (allocated(self%soil%aet)) deallocate(self%soil%aet)
+    if (allocated(self%soil%aet_sum)) deallocate(self%soil%aet_sum)
     if (allocated(self%runoff%unsat_storage)) deallocate(self%runoff%unsat_storage)
     if (allocated(self%runoff%sat_storage)) deallocate(self%runoff%sat_storage)
     if (allocated(self%runoff%percolation)) deallocate(self%runoff%percolation)

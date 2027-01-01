@@ -156,6 +156,10 @@ add_executable(test_layered_mhm_output test_layered_mhm_output.f90)
 target_link_libraries(test_layered_mhm_output PRIVATE ${LIB_NAME})
 add_test(NAME test_layered_mhm_output COMMAND test_layered_mhm_output)
 
+add_executable(test_packed_feddes test_packed_feddes.f90)
+target_link_libraries(test_packed_feddes PRIVATE ${LIB_NAME})
+add_test(NAME test_packed_feddes COMMAND test_packed_feddes)
+
 add_executable(test_soil_horizons test_soil_horizons.f90)
 target_link_libraries(test_soil_horizons PRIVATE ${LIB_NAME})
 add_test(NAME test_soil_horizons COMMAND test_soil_horizons)

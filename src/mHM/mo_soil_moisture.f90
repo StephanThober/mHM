@@ -15,6 +15,7 @@
 !> \version 0.1
 !> \changelog
 !! - 2026: component ownership, explicit interfaces, and retained-kernel documentation cleanup.
+!! - 2027: packed horizon-outer Feddes kernel with running AET sum and zero-inflow shortcut.
 !> \copyright Copyright 2005-\today, the mHM Developers, Luis Samaniego, Sabine Attinger: All rights reserved.
 !! mHM is released under the LGPLv3+ license \license_note
 !> \ingroup f_mhm
@@ -30,6 +31,7 @@ MODULE mo_soil_moisture
 
   PUBLIC :: soil_moisture_direct_runoff
   PUBLIC :: soil_moisture_pervious
+  PUBLIC :: soil_moisture_pervious_feddes_packed
   PUBLIC :: soil_moisture  ! Soil moisture in different soil horizons
 
   ! ------------------------------------------------------------------
@@ -249,6 +251,97 @@ CONTAINS
       if (soil_moist(hh) < eps_dp) soil_moist(hh) = eps_dp
     end do
   end subroutine soil_moisture_pervious
+
+  !> \brief Update pervious-soil infiltration, soil moisture, and Feddes evapotranspiration for packed cells.
+  !> \details Numerically equivalent to soil_moisture_pervious with processCase 1, evaluated with horizons
+  !! in the outer loop and packed cells in the inner loop. The positive soil AET of the upper horizons is
+  !! carried as a running sum per cell in the same top-down order, and the infiltration power law is skipped
+  !! when the local inflow is exactly zero, where it cannot change the result.
+  !! When called inside an OpenMP parallel region, every team thread must call this routine; cells are
+  !! distributed statically within each horizon.
+  recursive subroutine soil_moisture_pervious_feddes_packed(pet, soil_moist_sat, frac_roots, soil_moist_FC, wilting_point, &
+                                   soil_moist_exponen, aet_canopy, prec_effec, infiltration, soil_moist, aet, aet_sum)
+
+    use mo_constants, only : eps_dp
+
+    implicit none
+    real(dp), dimension(:), intent(in) :: pet !< Potential evapotranspiration for this interval [mm] per cell.
+    real(dp), dimension(:, :), intent(in) :: soil_moist_sat !< Saturation capacity [mm] per cell and horizon.
+    real(dp), dimension(:, :), intent(in) :: frac_roots !< Root fractions per cell and horizon.
+    real(dp), dimension(:, :), intent(in) :: soil_moist_FC !< Field capacity [mm] per cell and horizon.
+    real(dp), dimension(:, :), intent(in) :: wilting_point !< Permanent wilting point [mm] per cell and horizon.
+    real(dp), dimension(:, :), intent(in) :: soil_moist_exponen !< Infiltration exponent per cell and horizon.
+    real(dp), dimension(:), intent(in) :: aet_canopy !< Canopy evapotranspiration for this interval [mm] per cell.
+    real(dp), dimension(:), intent(in) :: prec_effec !< Effective precipitation for this interval [mm] per cell.
+    real(dp), dimension(:, :), intent(inout) :: infiltration !< Infiltration for this interval [mm] per cell and horizon.
+    real(dp), dimension(:, :), intent(inout) :: soil_moist !< Soil water storage [mm] per cell and horizon.
+    real(dp), dimension(:, :), intent(inout) :: aet !< Actual evapotranspiration for this interval [mm] per cell and horizon.
+    real(dp), dimension(:), intent(inout) :: aet_sum !< Scratch: running sum of positive upper-horizon AET [mm] per cell.
+
+    integer(i4) :: k
+    integer(i4) :: hh
+    real(dp) :: prec_effec_soil
+    real(dp) :: frac_runoff
+    real(dp) :: soil_stress_factor
+    real(dp) :: sm
+    real(dp) :: et
+    real(dp) :: tmp
+
+    do hh = 1_i4, size(soil_moist_sat, 2)
+      !$omp do schedule(static)
+      do k = 1_i4, size(soil_moist_sat, 1)
+        if (hh == 1_i4) then
+          prec_effec_soil = prec_effec(k)
+        else
+          prec_effec_soil = infiltration(k, hh - 1_i4)
+        end if
+        sm = soil_moist(k, hh)
+
+        if (sm > soil_moist_sat(k, hh)) then
+          infiltration(k, hh) = prec_effec_soil
+        else
+          ! With no inflow the power law contributes nothing, but ET still applies.
+          frac_runoff = 0.0_dp
+          if (sm > eps_dp) then
+            if (prec_effec_soil /= 0.0_dp) frac_runoff = exp(soil_moist_exponen(k, hh) * log(sm / soil_moist_sat(k, hh)))
+          end if
+          tmp = prec_effec_soil * (1.0_dp - frac_runoff)
+
+          if ((sm + tmp) > soil_moist_sat(k, hh)) then
+            infiltration(k, hh) = prec_effec_soil + (sm - soil_moist_sat(k, hh))
+            sm = soil_moist_sat(k, hh)
+          else
+            infiltration(k, hh) = prec_effec_soil - tmp
+            sm = sm + tmp
+          end if
+        end if
+
+        ! Subtract canopy demand, then positive ET from the layers above.
+        et = pet(k) - aet_canopy(k)
+        if (hh /= 1_i4) et = et - aet_sum(k)
+
+        soil_stress_factor = feddes_et_reduction(sm, soil_moist_FC(k, hh), wilting_point(k, hh), frac_roots(k, hh))
+        et = et * soil_stress_factor
+        if (et < 0.0_dp) et = 0.0_dp
+
+        if (sm > et) then
+          sm = sm - et
+        else
+          et = sm - eps_dp
+          sm = eps_dp
+        end if
+
+        if (sm < eps_dp) sm = eps_dp
+        soil_moist(k, hh) = sm
+        aet(k, hh) = et
+
+        ! Match the order of the scalar kernel masked sum.
+        if (hh == 1_i4) aet_sum(k) = 0.0_dp
+        if (et > 0.0_dp) aet_sum(k) = aet_sum(k) + et
+      end do
+      !$omp end do
+    end do
+  end subroutine soil_moisture_pervious_feddes_packed
 
   ! ------------------------------------------------------------------
 
