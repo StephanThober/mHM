@@ -614,8 +614,10 @@ contains
     end if
 
     ! Feddes case 1 carries the positive upper-horizon soil AET per cell across the horizon loop.
-    call allocate_1d(self%soil%aet_sum, int(self%exchange%level1_land%ncells, i4), &
-      self%exchange%config%processes%soil_moisture == 1_i4)
+    if (allocated(self%soil%aet_sum)) deallocate(self%soil%aet_sum)
+    if (self%exchange%config%processes%soil_moisture == 1_i4) then
+      allocate(self%soil%aet_sum(self%exchange%level1_land%ncells))
+    end if
 
     call self%neutrons%geometry%destroy()
     n_layers = self%exchange%n_layers
