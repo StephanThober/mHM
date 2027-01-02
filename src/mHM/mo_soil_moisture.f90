@@ -15,6 +15,7 @@
 !> \version 0.1
 !> \changelog
 !! - 2026: component ownership, explicit interfaces, and retained-kernel documentation cleanup.
+!! - 2027: packed Feddes and Jarvis updates with running AET sum and zero-inflow shortcut.
 !> \copyright Copyright 2005-\today, the mHM Developers, Luis Samaniego, Sabine Attinger: All rights reserved.
 !! mHM is released under the LGPLv3+ license \license_note
 !> \ingroup f_mhm
@@ -33,6 +34,10 @@ MODULE mo_soil_moisture
   PUBLIC :: soil_moisture  ! Soil moisture in different soil horizons
 
   ! ------------------------------------------------------------------
+
+  interface soil_moisture_pervious
+    module procedure soil_moisture_cell, soil_moisture_packed
+  end interface
 
 CONTAINS
 
@@ -147,12 +152,23 @@ CONTAINS
     end if
   end subroutine soil_moisture_direct_runoff
 
-  !> \brief Update pervious-soil infiltration, soil moisture, and soil evapotranspiration.
-  recursive subroutine soil_moisture_pervious(processCase, pet, soil_moist_sat, frac_roots, soil_moist_FC, wilting_point, &
+  !> \brief Select the stress response once for all horizons and cells.
+  pure logical function uses_jarvis(processCase)
+    integer(i4), intent(in) :: processCase !< Soil moisture process selection.
+    select case (processCase)
+    case (1, 4)
+      uses_jarvis = .false.
+    case (2, 3)
+      uses_jarvis = .true.
+    case default
+      error stop "Unsupported soil moisture process case"
+    end select
+  end function uses_jarvis
+
+  !> \brief Single-cell interface for callers with strided horizon slices.
+  recursive subroutine soil_moisture_cell(processCase, pet, soil_moist_sat, frac_roots, soil_moist_FC, wilting_point, &
                                    soil_moist_exponen, jarvis_thresh_c1, aet_canopy, prec_effec, infiltration, &
                                    soil_moist, aet)
-
-    use mo_constants, only : eps_dp
 
     implicit none
     integer(i4), intent(in) :: processCase !< 1 Feddes, 2 Jarvis, 3 Jarvis with root-dependent FC, 4 Feddes with root-dependent FC.
@@ -170,85 +186,121 @@ CONTAINS
     real(dp), dimension(:), intent(out) :: aet !< Actual evapotranspiration for this interval [mm].
 
     integer(i4) :: hh
-    integer(i4) :: prev_hh
-    real(dp) :: prec_effec_soil
-    real(dp) :: frac_runoff
-    real(dp) :: soil_stress_factor
-    real(dp) :: tmp
+    real(dp) :: inflow, aet_sum
+    logical :: jarvis
 
-    ! ----------------------------------------------------------------
-    ! N-LAYER SOIL MODULE
-    ! ----------------------------------------------------------------
-    aet(:) = 0.0_dp
-    infiltration(:) = 0.0_dp
-
-    do hh = 1, size(soil_moist_sat, 1)
-      prev_hh = max(1_i4, hh - 1_i4)
-
-      ! for 1st layer input is prec_effec
-      prec_effec_soil = prec_effec
-
-      ! input for other layers is the infiltration from its immediate upper layer will be input
-      if (hh > 1) prec_effec_soil = infiltration(prev_hh)
-
-      ! start processing for soil moisture process
-      ! BASED ON SMs as its upper LIMIT
-      if (soil_moist(hh) > soil_moist_sat(hh)) then
-        infiltration(hh) = prec_effec_soil
-      else
-        ! to avoid underflow -- or numerical errors
-        if (soil_moist(hh) > eps_dp) then
-          !frac_runoff = (soil_moist(hh) / soil_moist_sat(hh))**soil_moist_exponen(hh)
-          frac_runoff = exp(soil_moist_exponen(hh) * log(soil_moist(hh) / soil_moist_sat(hh)))
-        else
-          frac_runoff = 0.0_dp
-        end if
-        tmp = prec_effec_soil * (1.0_dp - frac_runoff)
-
-        if ((soil_moist(hh) + tmp) > soil_moist_sat(hh)) then
-          infiltration(hh) = prec_effec_soil + (soil_moist(hh) - soil_moist_sat(hh))
-          soil_moist(hh) = soil_moist_sat(hh)
-        else
-          infiltration(hh) = prec_effec_soil - tmp
-          soil_moist(hh) = soil_moist(hh) + tmp
-        end if
-      end if
-
-      ! aET calculations
-      ! Satisfying ET demand sequentially from top to the bottom layer.
-      ! Note that the potential ET for the first soil layer is reduced after
-      ! satisfying ET demands of the canopy surface.
-      aet(hh) = pet - aet_canopy
-      if (hh /= 1) aet(hh) = aet(hh) - sum(aet(1 : hh - 1), mask = (aet(1 : hh - 1) > 0.0_dp))
-
-      ! estimate fraction of ET demand based on root fraction and SM status
-      select case(processCase)
-      ! FEDDES EQUATION: https://doi.org/10.1016/0022-1694(76)90017-2
-      case(1, 4)
-        soil_stress_factor = feddes_et_reduction(soil_moist(hh), soil_moist_FC(hh), wilting_point(hh), frac_roots(hh))
-      ! JARVIS EQUATION: https://doi.org/10.1016/0022-1694(89)90050-4
-      case(2, 3)
-        !!!!!!!!! INTRODUCING STRESS FACTOR FOR SOIL MOISTURE ET REDUCTION !!!!!!!!!!!!!!!!!
-        soil_stress_factor = jarvis_et_reduction(soil_moist(hh), soil_moist_sat(hh), wilting_point(hh), &
-          frac_roots(hh), jarvis_thresh_c1)
-      end select
-
-      aet(hh) = aet(hh) * soil_stress_factor
-      ! avoid numerical error
-      if (aet(hh) < 0.0_dp) aet(hh) = 0.0_dp
-
-      ! reduce SM state
-      if (soil_moist(hh) > aet(hh)) then
-        soil_moist(hh) = soil_moist(hh) - aet(hh)
-      else
-        aet(hh) = soil_moist(hh) - eps_dp
-        soil_moist(hh) = eps_dp
-      end if
-
-      ! avoid numerical error of underflow
-      if (soil_moist(hh) < eps_dp) soil_moist(hh) = eps_dp
+    jarvis = uses_jarvis(processCase)
+    inflow = prec_effec
+    aet_sum = 0.0_dp
+    do hh = 1, size(soil_moist_sat)
+      call update_soil_layer(jarvis, inflow, pet - aet_canopy, soil_moist_sat(hh), frac_roots(hh), &
+        soil_moist_FC(hh), wilting_point(hh), soil_moist_exponen(hh), jarvis_thresh_c1, &
+        infiltration(hh), soil_moist(hh), aet(hh), aet_sum)
+      inflow = infiltration(hh)
     end do
-  end subroutine soil_moisture_pervious
+  end subroutine soil_moisture_cell
+
+  !> \brief Update packed cells in horizon order for all pervious-soil process cases.
+  !! All threads participate. The barrier after each horizon makes its infiltration and
+  !! cumulative positive AET available to the next horizon.
+  recursive subroutine soil_moisture_packed(processCase, pet, soil_moist_sat, frac_roots, soil_moist_FC, wilting_point, &
+                                   soil_moist_exponen, aet_canopy, prec_effec, infiltration, soil_moist, &
+                                   aet, aet_sum, jarvis_thresh_c1)
+
+    implicit none
+    integer(i4), intent(in) :: processCase !< Feddes (1, 4) or Jarvis (2, 3).
+    real(dp), dimension(:), intent(in) :: pet !< Potential evapotranspiration for this interval [mm] per cell.
+    real(dp), dimension(:, :), intent(in) :: soil_moist_sat !< Saturation capacity [mm] per cell and horizon.
+    real(dp), dimension(:, :), intent(in) :: frac_roots !< Root fractions per cell and horizon.
+    real(dp), dimension(:, :), intent(in) :: soil_moist_FC !< Field capacity [mm] per cell and horizon.
+    real(dp), dimension(:, :), intent(in) :: wilting_point !< Permanent wilting point [mm] per cell and horizon.
+    real(dp), dimension(:, :), intent(in) :: soil_moist_exponen !< Infiltration exponent per cell and horizon.
+    real(dp), dimension(:), intent(in) :: aet_canopy !< Canopy evapotranspiration for this interval [mm] per cell.
+    real(dp), dimension(:), intent(in) :: prec_effec !< Effective precipitation for this interval [mm] per cell.
+    real(dp), dimension(:, :), intent(inout) :: infiltration !< Infiltration for this interval [mm] per cell and horizon.
+    real(dp), dimension(:, :), intent(inout) :: soil_moist !< Soil water storage [mm] per cell and horizon.
+    real(dp), dimension(:, :), intent(inout) :: aet !< Actual evapotranspiration for this interval [mm] per cell and horizon.
+    real(dp), dimension(:), intent(inout) :: aet_sum !< Scratch: running sum of positive upper-horizon AET [mm] per cell.
+    real(dp), optional, intent(in) :: jarvis_thresh_c1(:) !< Per-cell stress threshold for Jarvis only.
+    integer(i4) :: k, hh
+    real(dp) :: inflow, threshold, total
+    logical :: jarvis
+
+    jarvis = uses_jarvis(processCase)
+    if (jarvis .and. .not. present(jarvis_thresh_c1)) error stop "Missing Jarvis soil moisture threshold"
+    threshold = 0.0_dp
+    do hh = 1, size(soil_moist_sat, 2)
+      !$omp do schedule(static)
+      do k = 1, size(soil_moist_sat, 1)
+        if (hh == 1) then
+          inflow = prec_effec(k)
+          total = 0.0_dp
+        else
+          inflow = infiltration(k, hh - 1)
+          total = aet_sum(k)
+        end if
+        if (jarvis) threshold = jarvis_thresh_c1(k)
+        call update_soil_layer(jarvis, inflow, pet(k) - aet_canopy(k), soil_moist_sat(k, hh), frac_roots(k, hh), &
+          soil_moist_FC(k, hh), wilting_point(k, hh), soil_moist_exponen(k, hh), threshold, &
+          infiltration(k, hh), soil_moist(k, hh), aet(k, hh), total)
+        aet_sum(k) = total
+      end do
+      !$omp end do
+    end do
+  end subroutine soil_moisture_packed
+
+  !> \brief Apply the pervious water balance to one cell and horizon.
+  pure subroutine update_soil_layer(jarvis, inflow, demand, saturation, roots, field_capacity, wilting_point, &
+                                   exponent, threshold, infiltration, moisture, aet, aet_sum)
+    use mo_constants, only: eps_dp
+    implicit none
+    logical, intent(in) :: jarvis !< Use Jarvis stress for cases 2 and 3.
+    real(dp), intent(in) :: inflow !< Effective precipitation or infiltration from the layer above [mm].
+    real(dp), intent(in) :: demand !< Potential ET remaining after canopy evaporation [mm].
+    real(dp), intent(in) :: saturation !< Saturation capacity [mm].
+    real(dp), intent(in) :: roots !< Fraction of roots in this layer.
+    real(dp), intent(in) :: field_capacity !< Field capacity [mm].
+    real(dp), intent(in) :: wilting_point !< Permanent wilting point [mm].
+    real(dp), intent(in) :: exponent !< Infiltration exponent.
+    real(dp), intent(in) :: threshold !< Jarvis water-stress threshold.
+    real(dp), intent(out) :: infiltration !< Water passed to the next layer [mm].
+    real(dp), intent(inout) :: moisture !< Soil water storage [mm].
+    real(dp), intent(out) :: aet !< Soil evapotranspiration [mm].
+    real(dp), intent(inout) :: aet_sum !< Cumulative positive soil ET, top to bottom [mm].
+    real(dp) :: fraction, retained, stress
+
+    ! Zero inflow leaves storage unchanged before evapotranspiration.
+    if (moisture > saturation) then
+      infiltration = inflow
+    else
+      fraction = 0.0_dp
+      if (moisture > eps_dp .and. inflow /= 0.0_dp) fraction = exp(exponent * log(moisture / saturation))
+      retained = inflow * (1.0_dp - fraction)
+      if (moisture + retained > saturation) then
+        infiltration = inflow + (moisture - saturation)
+        moisture = saturation
+      else
+        infiltration = inflow - retained
+        moisture = moisture + retained
+      end if
+    end if
+
+    if (jarvis) then
+      stress = jarvis_et_reduction(moisture, saturation, wilting_point, roots, threshold)
+    else
+      stress = feddes_et_reduction(moisture, field_capacity, wilting_point, roots)
+    end if
+    aet = (demand - aet_sum) * stress
+    if (aet < 0.0_dp) aet = 0.0_dp
+    if (moisture > aet) then
+      moisture = moisture - aet
+    else
+      aet = moisture - eps_dp
+      moisture = eps_dp
+    end if
+    if (moisture < eps_dp) moisture = eps_dp
+    if (aet > 0.0_dp) aet_sum = aet_sum + aet
+  end subroutine update_soil_layer
 
   ! ------------------------------------------------------------------
 

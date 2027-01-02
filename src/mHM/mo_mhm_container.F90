@@ -94,6 +94,7 @@ module mo_mhm_container
     real(dp), allocatable :: moisture(:, :) !< soil moisture by horizon
     real(dp), allocatable :: infiltration(:, :) !< infiltration intensity by horizon
     real(dp), allocatable :: aet(:, :) !< actual ET by soil horizon
+    real(dp), allocatable :: aet_sum(:) !< scratch: running positive soil AET of upper horizons
   end type mhm_soil_state_t
 
   !> \class   mhm_runoff_state_t
@@ -610,6 +611,11 @@ contains
       if (self%output_config%out_sm .or. self%output_config%out_soil_infil .or. self%output_config%out_aet_layer) then
         allocate(self%output_work%layers(self%exchange%level1_land%ncells, self%exchange%n_layers))
       end if
+    end if
+
+    if (allocated(self%soil%aet_sum)) deallocate(self%soil%aet_sum)
+    if (self%exchange%config%processes%soil_moisture > 0_i4) then
+      allocate(self%soil%aet_sum(self%exchange%level1_land%ncells))
     end if
 
     call self%neutrons%geometry%destroy()
@@ -1187,8 +1193,6 @@ contains
   recursive subroutine mhm_update_soil_moisture(self)
     class(mhm_t), intent(inout), target :: self
     integer(i4) :: soil_case
-    integer(i4) :: k
-    real(dp) :: jarvis_thresh
 
     soil_case = self%exchange%config%processes%soil_moisture
     if (soil_case == 0_i4) then
@@ -1199,18 +1203,11 @@ contains
       error stop 1
     end if
 
-    !$omp do schedule(static)
-    do k = 1_i4, size(self%exchange%soil_moisture%data, 1)
-      jarvis_thresh = 0.0_dp
-      if (soil_case == 2_i4 .or. soil_case == 3_i4) jarvis_thresh = self%exchange%thresh_jarvis%data(k)
-
-      ! Assumed-shape dummies retain the horizon stride; each thread updates only its assigned cells.
-      call soil_moisture_pervious(soil_case, self%exchange%pet%data(k), self%exchange%sm_saturation%data(k, :), &
-        self%exchange%f_roots%data(k, :), self%exchange%sm_field_capacity%data(k, :), self%exchange%wilting_point%data(k, :), &
-        self%exchange%sm_exponent%data(k, :), jarvis_thresh, self%exchange%aet_canopy%data(k), self%exchange%pre_eff%data(k), &
-        self%exchange%infiltration%data(k, :), self%exchange%soil_moisture%data(k, :), self%exchange%aet_soil%data(k, :))
-    end do
-    !$omp end do
+    associate (e => self%exchange)
+      call soil_moisture_pervious(soil_case, e%pet%data, e%sm_saturation%data, e%f_roots%data, &
+        e%sm_field_capacity%data, e%wilting_point%data, e%sm_exponent%data, e%aet_canopy%data, e%pre_eff%data, &
+        e%infiltration%data, e%soil_moisture%data, e%aet_soil%data, self%soil%aet_sum, e%thresh_jarvis%data)
+    end associate
   end subroutine mhm_update_soil_moisture
 
   !> \brief Update the unsaturated-zone runoff, interflow, and percolation state.
@@ -1751,6 +1748,7 @@ contains
     if (allocated(self%soil%moisture)) deallocate(self%soil%moisture)
     if (allocated(self%soil%infiltration)) deallocate(self%soil%infiltration)
     if (allocated(self%soil%aet)) deallocate(self%soil%aet)
+    if (allocated(self%soil%aet_sum)) deallocate(self%soil%aet_sum)
     if (allocated(self%runoff%unsat_storage)) deallocate(self%runoff%unsat_storage)
     if (allocated(self%runoff%sat_storage)) deallocate(self%runoff%sat_storage)
     if (allocated(self%runoff%percolation)) deallocate(self%runoff%percolation)
